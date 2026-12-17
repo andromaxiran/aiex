@@ -203,7 +203,7 @@ object GeoSectionRenderer {
             color = Color.parseColor("#37474F")
             textSize = 15f
         }
-        canvas.drawText("گزارش مقطع زمین‌شناسی GeoLayer | پروژه: ${project.name}", 45f, 58f, titlePaint)
+        canvas.drawText("گزارش مقطع زمین‌شناسی زمین‌لایه | پروژه: ${project.name}", 45f, 58f, titlePaint)
         canvas.drawText(
             "منطقه: ${project.regionName}   |   مقیاس: 1:${project.scaleDenominator}   |   آزیموت مقطع: ${project.sectionAzimuthDeg}°   |   تعداد لایه: ${layers.size}",
             45f, 92f, infoPaint

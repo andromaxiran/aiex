@@ -376,7 +376,7 @@ object GeoExporter {
             putExtra(Intent.EXTRA_STREAM, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        context.startActivity(Intent.createChooser(intent, "اشتراک‌گذاری فایل GeoLayer"))
+        context.startActivity(Intent.createChooser(intent, "اشتراک‌گذاری فایل زمین‌لایه"))
     }
 
     private fun escapeXml(s: String): String =

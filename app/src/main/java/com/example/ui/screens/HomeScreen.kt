@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -21,6 +22,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -79,7 +81,7 @@ fun HomeScreen(
         HomeMenuItem("menu_clino", "Clino (شیب‌سنج و قطب‌نما)", "اندازه‌گیری شیب و امتداد با گوشی", Icons.Default.Explore, Color(0xFFD84315)) {
             onNavigate(Routes.CLINO)
         },
-        HomeMenuItem("menu_about", "درباره GeoLayer", "مشخصات نرم‌افزار و سازنده", Icons.Default.Info, Color(0xFF37474F)) {
+        HomeMenuItem("menu_about", "درباره زمین‌لایه", "مشخصات نرم‌افزار و سازنده", Icons.Default.Info, Color(0xFF37474F)) {
             onNavigate(Routes.ABOUT)
         }
     )
@@ -89,7 +91,7 @@ fun HomeScreen(
             TopAppBar(
                 title = {
                     Column {
-                        Text("GeoLayer", fontWeight = FontWeight.Bold)
+                        Text("زمین‌لایه", fontWeight = FontWeight.Bold)
                         Text(
                             "نرم‌افزار تخصصی ترسیم و تحلیل زمین‌شناسی",
                             style = MaterialTheme.typography.labelSmall,
@@ -119,7 +121,7 @@ fun HomeScreen(
             ) {
                 Image(
                     painter = painterResource(id = R.drawable.img_geo_hero_1797388837084),
-                    contentDescription = "نمای مقطع زمین‌شناسی GeoLayer",
+                    contentDescription = "نمای مقطع زمین‌شناسی زمین‌لایه",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
@@ -296,6 +298,7 @@ fun CreateProjectDialog(
                     onValueChange = { scale = it.filter(Char::isDigit) },
                     label = { Text("مخرج مقیاس (مثال: 1000)") },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(

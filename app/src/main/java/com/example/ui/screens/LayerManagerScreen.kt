@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
@@ -15,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.domain.model.GeoLayerItem
@@ -103,11 +105,12 @@ fun LayerManagerScreen(
             title = { Text("ویرایش مشخصات مهندسی لایه") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("نام لایه") })
-                    OutlinedTextField(value = thick, onValueChange = { thick = it }, label = { Text("ضخامت (متر)") })
-                    OutlinedTextField(value = depth, onValueChange = { depth = it }, label = { Text("عمق رویه (متر)") })
-                    OutlinedTextField(value = dip, onValueChange = { dip = it }, label = { Text("شیب (درجه)") })
-                    OutlinedTextField(value = strike, onValueChange = { strike = it }, label = { Text("امتداد (درجه)") })
+                    val decimalKeyboard = KeyboardOptions(keyboardType = KeyboardType.Decimal)
+                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("نام لایه") }, singleLine = true)
+                    OutlinedTextField(value = thick, onValueChange = { thick = it }, label = { Text("ضخامت (متر)") }, singleLine = true, keyboardOptions = decimalKeyboard)
+                    OutlinedTextField(value = depth, onValueChange = { depth = it }, label = { Text("عمق رویه (متر)") }, singleLine = true, keyboardOptions = decimalKeyboard)
+                    OutlinedTextField(value = dip, onValueChange = { dip = it }, label = { Text("شیب (درجه)") }, singleLine = true, keyboardOptions = decimalKeyboard)
+                    OutlinedTextField(value = strike, onValueChange = { strike = it }, label = { Text("امتداد (درجه)") }, singleLine = true, keyboardOptions = decimalKeyboard)
                 }
             },
             confirmButton = {

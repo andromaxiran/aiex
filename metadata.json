@@ -1,5 +1,5 @@
 {
-  "name": "GeoLayer",
+  "name": "زمین‌لایه",
   "description": "نرم‌افزار تخصصی ترسیم مقاطع زمین‌شناسی، مدیریت لایه‌ها و گمانه‌ها، محاسبات مهندسی و مدلسازی سه‌بعدی آفلاین",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
