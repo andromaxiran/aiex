@@ -107,3 +107,25 @@ data class GeoCatalogItemEntity(
     val description: String,
     val isCustom: Boolean = false
 )
+
+@Entity(
+    tableName = "clino_measurements",
+    foreignKeys = [
+        ForeignKey(
+            entity = ProjectEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["projectId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [Index("projectId")]
+)
+data class ClinoMeasurementEntity(
+    @PrimaryKey val id: String,
+    val projectId: Long,
+    val label: String,
+    val dipDeg: Float,
+    val dipDirectionDeg: Float,
+    val strikeDeg: Float,
+    val recordedAtMillis: Long = System.currentTimeMillis()
+)

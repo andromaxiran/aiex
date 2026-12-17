@@ -6,8 +6,10 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.GeoLayerDatabase
+import com.example.data.local.entity.ClinoMeasurementEntity
 import com.example.data.local.entity.GeoCatalogItemEntity
 import com.example.data.local.entity.ProjectEntity
+import java.util.UUID
 import com.example.data.repository.GeoRepository
 import com.example.domain.model.*
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -43,6 +45,10 @@ class GeoViewModel(app: Application) : AndroidViewModel(app) {
 
     val boreholes: StateFlow<List<BoreholeData>> = _currentProjectId.flatMapLatest { pid ->
         repo.observeBoreholes(pid)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val clinoMeasurements: StateFlow<List<ClinoMeasurementEntity>> = _currentProjectId.flatMapLatest { pid ->
+        repo.observeClinoMeasurements(pid)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val toolMode = MutableStateFlow(ToolMode.DRAW_LAYER)
@@ -237,10 +243,51 @@ class GeoViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun saveNow() {
+        autoSaveJob?.cancel()
         val pid = _currentProjectId.value
         viewModelScope.launch {
             repo.saveSection(pid, _layers.value, _structures.value)
         }
+    }
+
+    fun recordClinoMeasurement(label: String, dipDeg: Float, dipDirectionDeg: Float, strikeDeg: Float, applyToEditor: Boolean = true) {
+        val pid = _currentProjectId.value
+        viewModelScope.launch {
+            repo.saveClinoMeasurement(
+                ClinoMeasurementEntity(
+                    id = UUID.randomUUID().toString(),
+                    projectId = pid,
+                    label = label.ifBlank { activeRockName.value },
+                    dipDeg = dipDeg,
+                    dipDirectionDeg = dipDirectionDeg,
+                    strikeDeg = strikeDeg
+                )
+            )
+        }
+        if (applyToEditor) {
+            applyClinoToEditor(dipDeg, strikeDeg)
+        }
+    }
+
+    fun applyClinoToEditor(dipDeg: Float, strikeDeg: Float) {
+        activeDipDeg.value = dipDeg.coerceIn(0f, 90f)
+        activeStrikeDeg.value = ((strikeDeg % 360f) + 360f) % 360f
+        val selId = selectedLayerId.value
+        if (selId != null) {
+            val target = _layers.value.firstOrNull { it.id == selId }
+            if (target != null) {
+                updateLayerProperties(
+                    target.copy(
+                        dipAngleDeg = activeDipDeg.value,
+                        strikeAzimuthDeg = activeStrikeDeg.value
+                    )
+                )
+            }
+        }
+    }
+
+    fun deleteClinoMeasurement(measurement: ClinoMeasurementEntity) {
+        viewModelScope.launch { repo.deleteClinoMeasurement(measurement) }
     }
 
     private fun scheduleAutoSave() {

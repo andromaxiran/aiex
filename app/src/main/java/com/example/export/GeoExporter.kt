@@ -27,27 +27,27 @@ object GeoExporter {
     private fun timestamp(): String =
         SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
 
-    fun exportPng(
+    // ========== 1. خروجی‌های مستقل مقطع زمین‌شناسی و لایه‌ها ==========
+
+    fun exportSectionPng(
         context: Context,
         project: ProjectEntity,
         layers: List<GeoLayerItem>,
-        structures: List<GeoStructureItem>,
-        boreholes: List<BoreholeData>
+        structures: List<GeoStructureItem>
     ): File {
         val width = 1600
         val height = 1000
         val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
-        GeoSectionRenderer.drawFullEngineeringSheet(
+        GeoSectionRenderer.drawSectionSheet(
             canvas = canvas,
             width = width.toFloat(),
             height = height.toFloat(),
             project = project,
             layers = layers,
-            structures = structures,
-            boreholes = boreholes
+            structures = structures
         )
-        val file = File(exportDir(context), "GeoLayer_${project.id}_${timestamp()}.png")
+        val file = File(exportDir(context), "GeoLayer_Section_${project.id}_${timestamp()}.png")
         FileOutputStream(file).use { out ->
             bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
         }
@@ -55,33 +55,28 @@ object GeoExporter {
         return file
     }
 
-    fun exportPdf(
+    fun exportSectionPdf(
         context: Context,
         project: ProjectEntity,
         layers: List<GeoLayerItem>,
-        structures: List<GeoStructureItem>,
-        boreholes: List<BoreholeData>
+        structures: List<GeoStructureItem>
     ): File {
         val doc = PdfDocument()
         val pageWidth = 1120
         val pageHeight = 790
-        val pageInfo = PdfDocument.PageInfo.Builder(pageWidth, pageHeight, 1).create()
-        val page = doc.startPage(pageInfo)
-
-        GeoSectionRenderer.drawFullEngineeringSheet(
-            canvas = page.canvas,
+        val page1 = doc.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, 1).create())
+        GeoSectionRenderer.drawSectionSheet(
+            canvas = page1.canvas,
             width = pageWidth.toFloat(),
             height = pageHeight.toFloat(),
             project = project,
             layers = layers,
-            structures = structures,
-            boreholes = boreholes
+            structures = structures
         )
-        doc.finishPage(page)
+        doc.finishPage(page1)
 
-        if (boreholes.isNotEmpty()) {
-            val page2Info = PdfDocument.PageInfo.Builder(pageWidth, pageHeight, 2).create()
-            val page2 = doc.startPage(page2Info)
+        if (layers.isNotEmpty() || structures.isNotEmpty()) {
+            val page2 = doc.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, 2).create())
             val c = page2.canvas
             c.drawColor(Color.WHITE)
             val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -93,37 +88,33 @@ object GeoExporter {
                 color = Color.BLACK
                 textSize = 14f
             }
-            c.drawText("گزارش فنی گمانه‌های پروژه: ${project.name}", 60f, 55f, titlePaint)
+            c.drawText("جدول مشخصات مهندسی لایه‌ها و ساختارها - ${project.name}", 55f, 55f, titlePaint)
             var y = 100f
-            boreholes.forEach { bh ->
-                if (y > pageHeight - 60f) return@forEach
+            layers.forEachIndexed { idx, l ->
+                if (y > pageHeight - 60f) return@forEachIndexed
                 c.drawText(
-                    "گمانه ${bh.boreholeCode} | X=${bh.eastingX}, Y=${bh.northingY}, Z=${bh.elevationZ} | عمق=${bh.totalDepthM}m | زاویه=${bh.inclinationDeg}° | آزیموت=${bh.azimuthDeg}°",
-                    60f, y, bodyPaint
+                    "${idx + 1}. ${l.name} | سنگ: ${l.rockTypeName} | ضخامت: ${l.thicknessMeters}m | عمق: ${l.topDepthMeters}m | شیب: ${l.dipAngleDeg}° | امتداد: ${l.strikeAzimuthDeg}°",
+                    55f, y, bodyPaint
                 )
-                y += 26f
-                bh.intervals.forEach { iv ->
-                    if (y > pageHeight - 40f) return@forEach
-                    c.drawText(
-                        "   • ${iv.fromDepthM}m تا ${iv.toDepthM}m : ${iv.rockName} (${iv.description})",
-                        80f, y, bodyPaint
-                    )
-                    y += 20f
-                }
-                bh.samples.forEach { s ->
-                    if (y > pageHeight - 40f) return@forEach
-                    c.drawText(
-                        "   ★ نمونه ${s.sampleCode} [${s.fromDepthM}-${s.toDepthM}m]: ${s.elementName} = ${s.gradeValue}",
-                        80f, y, bodyPaint
-                    )
-                    y += 20f
-                }
+                y += 24f
+            }
+            if (structures.isNotEmpty()) {
                 y += 14f
+                c.drawText("ساختارهای زمین‌شناسی (گسل‌ها / چین‌ها / دگرسانی):", 55f, y, titlePaint)
+                y += 26f
+                structures.forEachIndexed { idx, st ->
+                    if (y > pageHeight - 50f) return@forEachIndexed
+                    c.drawText(
+                        "${idx + 1}. ${st.name} | نوع: ${st.kind.titleFa} | شیب: ${st.dipAngleDeg}°",
+                        55f, y, bodyPaint
+                    )
+                    y += 22f
+                }
             }
             doc.finishPage(page2)
         }
 
-        val file = File(exportDir(context), "GeoLayer_${project.id}_${timestamp()}.pdf")
+        val file = File(exportDir(context), "GeoLayer_Section_${project.id}_${timestamp()}.pdf")
         FileOutputStream(file).use { doc.writeTo(it) }
         doc.close()
         return file
@@ -162,33 +153,27 @@ object GeoExporter {
         }
 
         sb.append("</svg>")
-        val file = File(exportDir(context), "GeoLayer_${project.id}_${timestamp()}.svg")
+        val file = File(exportDir(context), "GeoLayer_Section_${project.id}_${timestamp()}.svg")
         file.writeText(sb.toString(), Charsets.UTF_8)
         return file
     }
 
-    fun exportCsv(
+    fun exportLayersCsv(
         context: Context,
         project: ProjectEntity,
         layers: List<GeoLayerItem>,
-        boreholes: List<BoreholeData>
+        structures: List<GeoStructureItem>
     ): File {
         val sb = StringBuilder()
         sb.append('\uFEFF')
-        sb.append("بخش,شناسه/نام,سنگ/نوع,ضخامت(m),عمق رویه(m),شیب(deg),امتداد(deg),توضیحات\n")
+        sb.append("نوع,نام,سنگ/ساختار,ضخامت(m),عمق رویه(m),شیب(deg),امتداد(deg),توضیحات\n")
         layers.forEach {
             sb.append("لایه,\"${it.name}\",\"${it.rockTypeName}\",${it.thicknessMeters},${it.topDepthMeters},${it.dipAngleDeg},${it.strikeAzimuthDeg},\"${it.notes}\"\n")
         }
-        sb.append("\nگمانه,X,Y,Z,عمق کل(m),زاویه(deg),آزیموت(deg),بازه لیتولوژی/نمونه\n")
-        boreholes.forEach { b ->
-            b.intervals.forEach { iv ->
-                sb.append("\"${b.boreholeCode}\",${b.eastingX},${b.northingY},${b.elevationZ},${b.totalDepthM},${b.inclinationDeg},${b.azimuthDeg},\"${iv.fromDepthM}-${iv.toDepthM}m: ${iv.rockName}\"\n")
-            }
-            b.samples.forEach { s ->
-                sb.append("\"${b.boreholeCode}\",${b.eastingX},${b.northingY},${b.elevationZ},${b.totalDepthM},${b.inclinationDeg},${b.azimuthDeg},\"نمونه ${s.sampleCode} (${s.fromDepthM}-${s.toDepthM}m): ${s.elementName}=${s.gradeValue}\"\n")
-            }
+        structures.forEach {
+            sb.append("ساختار,\"${it.name}\",\"${it.kind.titleFa}\",0,0,${it.dipAngleDeg},0,\"\"\n")
         }
-        val file = File(exportDir(context), "GeoLayer_${project.id}_${timestamp()}.csv")
+        val file = File(exportDir(context), "GeoLayer_Layers_${project.id}_${timestamp()}.csv")
         file.writeText(sb.toString(), Charsets.UTF_8)
         return file
     }
@@ -231,10 +216,97 @@ object GeoExporter {
         addPair(0, "ENDSEC")
         addPair(0, "EOF")
 
-        val file = File(exportDir(context), "GeoLayer_${project.id}_${timestamp()}.dxf")
+        val file = File(exportDir(context), "GeoLayer_Section_${project.id}_${timestamp()}.dxf")
         file.writeText(sb.toString(), Charsets.UTF_8)
         return file
     }
+
+    // ========== 2. خروجی‌های مستقل لاگ گمانه و عیار ==========
+
+    fun exportBoreholesPdf(
+        context: Context,
+        project: ProjectEntity,
+        boreholes: List<BoreholeData>
+    ): File {
+        val doc = PdfDocument()
+        val pageWidth = 1120
+        val pageHeight = 790
+
+        if (boreholes.isEmpty()) {
+            val page = doc.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, 1).create())
+            val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK; textSize = 20f }
+            page.canvas.drawColor(Color.WHITE)
+            page.canvas.drawText("هیچ گمانه‌ای برای پروژه ${project.name} ثبت نشده است.", 60f, 90f, p)
+            doc.finishPage(page)
+        } else {
+            boreholes.forEachIndexed { idx, bh ->
+                val page = doc.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, idx + 1).create())
+                GeoSectionRenderer.drawBoreholeLogSheet(
+                    canvas = page.canvas,
+                    width = pageWidth.toFloat(),
+                    height = pageHeight.toFloat(),
+                    project = project,
+                    borehole = bh
+                )
+                doc.finishPage(page)
+            }
+        }
+
+        val file = File(exportDir(context), "GeoLayer_Boreholes_${project.id}_${timestamp()}.pdf")
+        FileOutputStream(file).use { doc.writeTo(it) }
+        doc.close()
+        return file
+    }
+
+    fun exportBoreholeLogPng(
+        context: Context,
+        project: ProjectEntity,
+        borehole: BoreholeData
+    ): File {
+        val width = 1400
+        val height = 1000
+        val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        GeoSectionRenderer.drawBoreholeLogSheet(
+            canvas = canvas,
+            width = width.toFloat(),
+            height = height.toFloat(),
+            project = project,
+            borehole = borehole
+        )
+        val file = File(exportDir(context), "GeoLayer_Log_${borehole.boreholeCode}_${timestamp()}.png")
+        FileOutputStream(file).use { out ->
+            bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+        }
+        bmp.recycle()
+        return file
+    }
+
+    fun exportBoreholesCsv(
+        context: Context,
+        project: ProjectEntity,
+        boreholes: List<BoreholeData>
+    ): File {
+        val sb = StringBuilder()
+        sb.append('\uFEFF')
+        sb.append("کد گمانه,X,Y,Z,عمق کل(m),زاویه(deg),آزیموت(deg),نوع رکورد,از عمق(m),تا عمق(m),نام سنگ / کد نمونه,عنصر / توضیحات,عیار\n")
+        boreholes.forEach { b ->
+            b.intervals.forEach { iv ->
+                sb.append("\"${b.boreholeCode}\",${b.eastingX},${b.northingY},${b.elevationZ},${b.totalDepthM},${b.inclinationDeg},${b.azimuthDeg},لیتولوژی,${iv.fromDepthM},${iv.toDepthM},\"${iv.rockName}\",\"${iv.description}\",\n")
+            }
+            b.samples.forEach { s ->
+                sb.append("\"${b.boreholeCode}\",${b.eastingX},${b.northingY},${b.elevationZ},${b.totalDepthM},${b.inclinationDeg},${b.azimuthDeg},نمونه عیار,${s.fromDepthM},${s.toDepthM},\"${s.sampleCode}\",\"${s.elementName}\",${s.gradeValue}\n")
+            }
+            if (b.intervals.isEmpty() && b.samples.isEmpty()) {
+                sb.append("\"${b.boreholeCode}\",${b.eastingX},${b.northingY},${b.elevationZ},${b.totalDepthM},${b.inclinationDeg},${b.azimuthDeg},دهانه گمانه,0,0,\"\",\"\",\n")
+            }
+        }
+        val file = File(exportDir(context), "GeoLayer_Boreholes_${project.id}_${timestamp()}.csv")
+        file.writeText(sb.toString(), Charsets.UTF_8)
+        return file
+    }
+
+    // ========== 3. پشتیبان‌گیری کامل پروژه ==========
 
     fun exportProjectBackupJson(
         context: Context,

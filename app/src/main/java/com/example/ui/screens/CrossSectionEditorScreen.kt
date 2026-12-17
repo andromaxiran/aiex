@@ -35,7 +35,8 @@ import com.example.viewmodel.GeoViewModel
 fun CrossSectionEditorScreen(
     vm: GeoViewModel,
     onBack: () -> Unit,
-    onExport: () -> Unit
+    onExport: () -> Unit,
+    onOpenClino: () -> Unit = {}
 ) {
     val project by vm.currentProject.collectAsStateWithLifecycle()
     val layers by vm.layers.collectAsStateWithLifecycle()
@@ -82,6 +83,9 @@ fun CrossSectionEditorScreen(
                     }
                     IconButton(onClick = { vm.saveNow() }, modifier = Modifier.testTag("save_section_button")) {
                         Icon(Icons.Default.Save, contentDescription = "ذخیره")
+                    }
+                    IconButton(onClick = onOpenClino, modifier = Modifier.testTag("editor_clino_button")) {
+                        Icon(Icons.Default.Explore, contentDescription = "Clino شیب‌سنج و قطب‌نما")
                     }
                     IconButton(onClick = onExport, modifier = Modifier.testTag("editor_export_button")) {
                         Icon(Icons.Default.PictureAsPdf, contentDescription = "خروجی")

@@ -43,6 +43,16 @@ fun GeoDrawingCanvas(
     var measureEnd by remember { mutableStateOf<GeoPoint2D?>(null) }
     var draggingVertex by remember { mutableStateOf<Pair<String, Int>?>(null) }
 
+    val latestLayers by rememberUpdatedState(layers)
+    val latestToolMode by rememberUpdatedState(toolMode)
+    val latestScaleDen by rememberUpdatedState(activeScaleDenominator)
+    val latestOnAddLayer by rememberUpdatedState(onAddLayerPoints)
+    val latestOnAddStructure by rememberUpdatedState(onAddStructurePoints)
+    val latestOnBeginVertexDrag by rememberUpdatedState(onBeginVertexDrag)
+    val latestOnUpdateVertex by rememberUpdatedState(onUpdateVertex)
+    val latestOnSelectLayer by rememberUpdatedState(onSelectLayer)
+    val latestOnMeasure by rememberUpdatedState(onMeasureDistanceMeters)
+
     fun screenToWorld(screen: Offset): GeoPoint2D {
         return GeoPoint2D(
             x = (screen.x - panOffset.x) / scale,
@@ -54,15 +64,16 @@ fun GeoDrawingCanvas(
         modifier = modifier
             .fillMaxSize()
             .background(Color(0xFFFAFBFD))
-            .pointerInput(toolMode, selectedLayerId, layers, scale, panOffset) {
+            .pointerInput(Unit) {
                 awaitEachGesture {
                     val firstDown = awaitFirstDown(requireUnconsumed = false)
+                    val mode = latestToolMode
                     val startWorld = screenToWorld(firstDown.position)
 
-                    if (toolMode == ToolMode.EDIT_VERTEX) {
+                    if (mode == ToolMode.EDIT_VERTEX) {
                         var found: Pair<String, Int>? = null
                         var minDist = 38f / scale
-                        layers.filter { it.isVisible }.forEach { layer ->
+                        latestLayers.filter { it.isVisible }.forEach { layer ->
                             layer.points.forEachIndexed { idx, pt ->
                                 val d = hypot(pt.x - startWorld.x, pt.y - startWorld.y)
                                 if (d < minDist) {
@@ -72,22 +83,22 @@ fun GeoDrawingCanvas(
                             }
                         }
                         if (found != null) {
-                            onSelectLayer(found!!.first)
-                            onBeginVertexDrag()
+                            latestOnSelectLayer(found!!.first)
+                            latestOnBeginVertexDrag()
                             draggingVertex = found
                         } else {
-                            val near = layers.firstOrNull { l ->
+                            val near = latestLayers.firstOrNull { l ->
                                 l.points.any { hypot(it.x - startWorld.x, it.y - startWorld.y) < 60f / scale }
                             }
-                            onSelectLayer(near?.id)
+                            latestOnSelectLayer(near?.id)
                         }
-                    } else if (toolMode == ToolMode.DRAW_LAYER ||
-                        toolMode == ToolMode.DRAW_FAULT ||
-                        toolMode == ToolMode.DRAW_FOLD ||
-                        toolMode == ToolMode.DRAW_ALTERATION
+                    } else if (mode == ToolMode.DRAW_LAYER ||
+                        mode == ToolMode.DRAW_FAULT ||
+                        mode == ToolMode.DRAW_FOLD ||
+                        mode == ToolMode.DRAW_ALTERATION
                     ) {
                         activeStroke = listOf(startWorld)
-                    } else if (toolMode == ToolMode.MEASURE) {
+                    } else if (mode == ToolMode.MEASURE) {
                         measureStart = startWorld
                         measureEnd = startWorld
                     }
@@ -98,7 +109,7 @@ fun GeoDrawingCanvas(
                         val pressed = event.changes.filter { it.pressed }
                         if (pressed.isEmpty()) break
 
-                        if (pressed.size >= 2 || toolMode == ToolMode.PAN_ZOOM) {
+                        if (pressed.size >= 2 || mode == ToolMode.PAN_ZOOM) {
                             if (pressed.size >= 2) multiTouchUsed = true
                             val zoomChange = event.calculateZoom()
                             val panChange = event.calculatePan()
@@ -115,10 +126,10 @@ fun GeoDrawingCanvas(
                         } else if (!multiTouchUsed) {
                             val current = pressed.first()
                             val worldPt = screenToWorld(current.position)
-                            when (toolMode) {
+                            when (mode) {
                                 ToolMode.EDIT_VERTEX -> {
                                     draggingVertex?.let { (lid, vIdx) ->
-                                        onUpdateVertex(lid, vIdx, worldPt)
+                                        latestOnUpdateVertex(lid, vIdx, worldPt)
                                     }
                                 }
                                 ToolMode.DRAW_LAYER,
@@ -134,8 +145,8 @@ fun GeoDrawingCanvas(
                                     measureEnd = worldPt
                                     measureStart?.let { s ->
                                         val pxDist = hypot(worldPt.x - s.x, worldPt.y - s.y).toDouble()
-                                        val meters = (pxDist / 50.0) * (activeScaleDenominator / 100.0) * 10.0
-                                        onMeasureDistanceMeters(meters)
+                                        val meters = (pxDist / 50.0) * (latestScaleDen / 100.0) * 10.0
+                                        latestOnMeasure(meters)
                                     }
                                 }
                                 ToolMode.PAN_ZOOM -> Unit
@@ -146,18 +157,18 @@ fun GeoDrawingCanvas(
 
                     draggingVertex = null
                     if (!multiTouchUsed) {
-                        when (toolMode) {
+                        when (mode) {
                             ToolMode.DRAW_LAYER -> if (activeStroke.size >= 3) {
-                                onAddLayerPoints(simplifyPolyline(activeStroke))
+                                latestOnAddLayer(simplifyPolyline(activeStroke))
                             }
                             ToolMode.DRAW_FAULT -> if (activeStroke.size >= 2) {
-                                onAddStructurePoints(simplifyPolyline(activeStroke), StructureKind.NORMAL_FAULT)
+                                latestOnAddStructure(simplifyPolyline(activeStroke), StructureKind.NORMAL_FAULT)
                             }
                             ToolMode.DRAW_FOLD -> if (activeStroke.size >= 2) {
-                                onAddStructurePoints(simplifyPolyline(activeStroke), StructureKind.ANTICLINE)
+                                latestOnAddStructure(simplifyPolyline(activeStroke), StructureKind.ANTICLINE)
                             }
                             ToolMode.DRAW_ALTERATION -> if (activeStroke.size >= 3) {
-                                onAddStructurePoints(simplifyPolyline(activeStroke), StructureKind.MINERALIZATION_ZONE)
+                                latestOnAddStructure(simplifyPolyline(activeStroke), StructureKind.MINERALIZATION_ZONE)
                             }
                             else -> Unit
                         }

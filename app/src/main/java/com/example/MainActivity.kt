@@ -25,6 +25,7 @@ object Routes {
     const val EXPORT = "export"
     const val DATABASE = "database"
     const val CALCULATORS = "calculators"
+    const val CLINO = "clino"
     const val ABOUT = "about"
 }
 
@@ -53,7 +54,8 @@ class MainActivity : ComponentActivity() {
                             CrossSectionEditorScreen(
                                 vm = vm,
                                 onBack = { nav.popBackStack() },
-                                onExport = { nav.navigate(Routes.EXPORT) }
+                                onExport = { nav.navigate(Routes.EXPORT) },
+                                onOpenClino = { nav.navigate(Routes.CLINO) }
                             )
                         }
                         composable(Routes.LAYERS) {
@@ -73,6 +75,13 @@ class MainActivity : ComponentActivity() {
                         }
                         composable(Routes.CALCULATORS) {
                             CalculatorsScreen(onBack = { nav.popBackStack() })
+                        }
+                        composable(Routes.CLINO) {
+                            ClinoScreen(
+                                vm = vm,
+                                onBack = { nav.popBackStack() },
+                                onOpenEditor = { nav.navigate(Routes.EDITOR) }
+                            )
                         }
                         composable(Routes.ABOUT) {
                             AboutScreen(onBack = { nav.popBackStack() })

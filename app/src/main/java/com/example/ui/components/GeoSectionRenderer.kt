@@ -3,8 +3,7 @@ package com.example.ui.components
 import android.graphics.*
 import com.example.data.local.entity.ProjectEntity
 import com.example.domain.model.*
-import kotlin.math.cos
-import kotlin.math.sin
+import kotlin.math.max
 
 object GeoSectionRenderer {
 
@@ -173,14 +172,16 @@ object GeoSectionRenderer {
         }
     }
 
-    fun drawFullEngineeringSheet(
+    /**
+     * شیت مهندسی مستقل برای ترسیم مقطع و لایه‌های زمین‌شناسی (بدون اختلاط با لاگ گمانه)
+     */
+    fun drawSectionSheet(
         canvas: Canvas,
         width: Float,
         height: Float,
         project: ProjectEntity,
         layers: List<GeoLayerItem>,
-        structures: List<GeoStructureItem>,
-        boreholes: List<BoreholeData>
+        structures: List<GeoStructureItem>
     ) {
         canvas.drawColor(Color.WHITE)
         val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -202,8 +203,11 @@ object GeoSectionRenderer {
             color = Color.parseColor("#37474F")
             textSize = 15f
         }
-        canvas.drawText("نرم‌افزار تخصصی زمین‌شناسی GeoLayer | پروژه: ${project.name}", 45f, 58f, titlePaint)
-        canvas.drawText("منطقه: ${project.regionName}   |   مقیاس: 1:${project.scaleDenominator}   |   آزیموت مقطع: ${project.sectionAzimuthDeg}°   |   طراح: احمد حاجی شمسایی", 45f, 92f, infoPaint)
+        canvas.drawText("گزارش مقطع زمین‌شناسی GeoLayer | پروژه: ${project.name}", 45f, 58f, titlePaint)
+        canvas.drawText(
+            "منطقه: ${project.regionName}   |   مقیاس: 1:${project.scaleDenominator}   |   آزیموت مقطع: ${project.sectionAzimuthDeg}°   |   تعداد لایه: ${layers.size}",
+            45f, 92f, infoPaint
+        )
 
         canvas.save()
         canvas.clipRect(22f, 118f, width - 22f, height - 115f)
@@ -219,25 +223,11 @@ object GeoSectionRenderer {
             canvas.drawLine(0f, gy.toFloat(), width - 60f, gy.toFloat(), gridPaint)
         }
         drawLayersAndStructures(canvas, layers, structures)
-
-        val bhPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#1B5E20")
-            strokeWidth = 4f
-        }
-        boreholes.forEachIndexed { i, bh ->
-            val bx = 140f + i * 180f
-            val rad = Math.toRadians(bh.inclinationDeg.toDouble())
-            val len = bh.totalDepthM * 2f
-            val ex = bx + (len * cos(rad)).toFloat()
-            val ey = 80f + (len * sin(rad)).toFloat()
-            canvas.drawLine(bx, 80f, ex, ey, bhPaint)
-            canvas.drawText(bh.boreholeCode, bx - 15f, 70f, infoPaint)
-        }
         canvas.restore()
 
         val legendTop = height - 110f
         canvas.drawLine(20f, legendTop, width - 20f, legendTop, borderPaint)
-        canvas.drawText("راهنمای واحدهای زمین‌شناسی:", 40f, legendTop + 26f, infoPaint)
+        canvas.drawText("راهنمای واحدهای زمین‌شناسی و ساختارها:", 40f, legendTop + 26f, infoPaint)
         var lx = 40f
         var ly = legendTop + 42f
         layers.take(8).forEach { layer ->
@@ -253,6 +243,96 @@ object GeoSectionRenderer {
             canvas.drawRect(lx, ly, lx + 24f, ly + 20f, borderPaint)
             canvas.drawText("${layer.name} (${layer.rockTypeName})", lx + 30f, ly + 15f, infoPaint)
             lx += 230f
+        }
+    }
+
+    /**
+     * شیت مهندسی مستقل برای گزارش گرافیکی و جدول لاگ یک گمانه
+     */
+    fun drawBoreholeLogSheet(
+        canvas: Canvas,
+        width: Float,
+        height: Float,
+        project: ProjectEntity,
+        borehole: BoreholeData
+    ) {
+        canvas.drawColor(Color.WHITE)
+        val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#263238")
+            style = Paint.Style.STROKE
+            strokeWidth = 2.5f
+        }
+        canvas.drawRect(20f, 20f, width - 20f, height - 20f, borderPaint)
+        canvas.drawLine(20f, 110f, width - 20f, 110f, borderPaint)
+
+        val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#00695C")
+            textSize = 24f
+            isFakeBoldText = true
+        }
+        val infoPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#263238")
+            textSize = 15f
+        }
+        val smallPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#37474F")
+            textSize = 13f
+        }
+
+        canvas.drawText("گزارش لاگ گرافیکی گمانه ${borehole.boreholeCode} | پروژه: ${project.name}", 42f, 56f, titlePaint)
+        canvas.drawText(
+            "مختصات دهانه: X=${borehole.eastingX}, Y=${borehole.northingY}, Z=${borehole.elevationZ}   |   عمق کل: ${borehole.totalDepthM}m   |   زاویه: ${borehole.inclinationDeg}°   |   آزیموت: ${borehole.azimuthDeg}°",
+            42f, 90f, infoPaint
+        )
+
+        val topY = 160f
+        val chartH = height - 220f
+        val totalDepth = max(10f, borehole.totalDepthM)
+        val colX = 110f
+        val colW = 120f
+
+        canvas.drawText("عمق (m)", 42f, topY - 16f, infoPaint)
+        canvas.drawText("ستون لیتولوژی", colX + 10f, topY - 16f, infoPaint)
+        canvas.drawText("نمودار عیار نمونه‌ها", colX + colW + 170f, topY - 16f, infoPaint)
+
+        val step = (totalDepth / 6f).coerceAtLeast(10f)
+        var d = 0f
+        while (d <= totalDepth + 0.01f) {
+            val y = topY + (d / totalDepth) * chartH
+            canvas.drawText("${d.toInt()}m", 46f, y + 5f, smallPaint)
+            canvas.drawLine(colX - 10f, y, colX, y, borderPaint)
+            d += step
+        }
+
+        borehole.intervals.forEach { iv ->
+            val y1 = topY + (iv.fromDepthM / totalDepth) * chartH
+            val y2 = topY + (iv.toDepthM / totalDepth) * chartH
+            val c = iv.colorHex.toInt()
+            val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.FILL
+                val sh = createHatchShader(c, iv.hatchPattern)
+                if (sh != null) shader = sh else color = c
+            }
+            canvas.drawRect(colX, y1, colX + colW, y2, fill)
+            canvas.drawRect(colX, y1, colX + colW, y2, borderPaint)
+            val label = "${iv.rockName} (${iv.fromDepthM}-${iv.toDepthM}m)"
+            canvas.drawText(label, colX + colW + 14f, (y1 + y2) / 2f + 5f, smallPaint)
+        }
+
+        val maxGrade = (borehole.samples.maxOfOrNull { it.gradeValue } ?: 1f).coerceAtLeast(0.1f)
+        val barStartX = colX + colW + 210f
+        val barMaxW = (width - barStartX - 180f).coerceAtLeast(120f)
+        val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#FFB300")
+            style = Paint.Style.FILL
+        }
+        borehole.samples.forEach { s ->
+            val y1 = topY + (s.fromDepthM / totalDepth) * chartH
+            val y2 = topY + (s.toDepthM / totalDepth) * chartH
+            val bw = (s.gradeValue / maxGrade) * barMaxW
+            canvas.drawRect(barStartX, y1 + 2f, barStartX + bw, y2 - 2f, barPaint)
+            canvas.drawRect(barStartX, y1 + 2f, barStartX + bw, y2 - 2f, borderPaint)
+            canvas.drawText("${s.sampleCode}: ${s.elementName}=${s.gradeValue}", barStartX + bw + 8f, (y1 + y2) / 2f + 5f, smallPaint)
         }
     }
 }

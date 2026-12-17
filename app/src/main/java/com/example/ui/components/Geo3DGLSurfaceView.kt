@@ -16,25 +16,31 @@ import java.nio.ByteOrder
 import java.nio.FloatBuffer
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
+import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.max
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 @Composable
 fun Geo3DViewer(
     layers: List<GeoLayerItem>,
     structures: List<GeoStructureItem>,
     boreholes: List<BoreholeData>,
+    showLayers: Boolean = true,
+    showFaults: Boolean = true,
+    showBoreholes: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     AndroidView(
         modifier = modifier,
         factory = { ctx ->
             Geo3DGLSurfaceView(ctx).apply {
-                updateSceneData(layers, structures, boreholes)
+                updateSceneData(layers, structures, boreholes, showLayers, showFaults, showBoreholes)
             }
         },
         update = { view ->
-            view.updateSceneData(layers, structures, boreholes)
+            view.updateSceneData(layers, structures, boreholes, showLayers, showFaults, showBoreholes)
         }
     )
 }
@@ -65,10 +71,13 @@ class Geo3DGLSurfaceView(context: Context) : GLSurfaceView(context) {
     fun updateSceneData(
         layers: List<GeoLayerItem>,
         structures: List<GeoStructureItem>,
-        boreholes: List<BoreholeData>
+        boreholes: List<BoreholeData>,
+        showLayers: Boolean,
+        showFaults: Boolean,
+        showBoreholes: Boolean
     ) {
         queueEvent {
-            renderer.setData(layers, structures, boreholes)
+            renderer.setData(layers, structures, boreholes, showLayers, showFaults, showBoreholes)
         }
         requestRender()
     }
@@ -104,6 +113,9 @@ private class Geo3DRenderer : GLSurfaceView.Renderer {
     private var layers: List<GeoLayerItem> = emptyList()
     private var structures: List<GeoStructureItem> = emptyList()
     private var boreholes: List<BoreholeData> = emptyList()
+    private var showLayers = true
+    private var showFaults = true
+    private var showBoreholes = true
 
     private var program = 0
     private val projMatrix = FloatArray(16)
@@ -111,10 +123,20 @@ private class Geo3DRenderer : GLSurfaceView.Renderer {
     private val modelMatrix = FloatArray(16)
     private val mvpMatrix = FloatArray(16)
 
-    fun setData(l: List<GeoLayerItem>, s: List<GeoStructureItem>, b: List<BoreholeData>) {
+    fun setData(
+        l: List<GeoLayerItem>,
+        s: List<GeoStructureItem>,
+        b: List<BoreholeData>,
+        showL: Boolean,
+        showF: Boolean,
+        showB: Boolean
+    ) {
         layers = l
         structures = s
         boreholes = b
+        showLayers = showL
+        showFaults = showF
+        showBoreholes = showB
     }
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
@@ -161,47 +183,229 @@ private class Geo3DRenderer : GLSurfaceView.Renderer {
         Matrix.setLookAtM(viewMatrix, 0, 0f, 0f, cameraDistance, 0f, 0f, 0f, 0f, 1f, 0f)
 
         drawWireBoundingBox()
+        drawCompassAxes()
 
-        layers.filter { it.isVisible }.forEachIndexed { idx, layer ->
-            val yCenter = 0.8f - (layer.topDepthMeters / 120f).coerceIn(0f, 2f) - idx * 0.25f
-            val h = (layer.thicknessMeters / 160f).coerceIn(0.08f, 0.6f)
-            val c = layer.colorHex.toInt()
-            drawTiltedStratumSlab(
-                centerY = yCenter,
-                halfThickness = h / 2f,
-                dipDeg = layer.dipAngleDeg,
-                strikeDeg = layer.strikeAzimuthDeg,
-                r = Color.red(c) / 255f,
-                g = Color.green(c) / 255f,
-                b = Color.blue(c) / 255f,
-                a = 0.85f
-            )
+        if (showLayers) {
+            layers.filter { it.isVisible }.forEachIndexed { idx, layer ->
+                val yCenter = 0.8f - (layer.topDepthMeters / 120f).coerceIn(0f, 2f) - idx * 0.25f
+                val h = (layer.thicknessMeters / 160f).coerceIn(0.08f, 0.6f)
+                val c = layer.colorHex.toInt()
+                drawTiltedStratumSlab(
+                    centerY = yCenter,
+                    halfThickness = h / 2f,
+                    dipDeg = layer.dipAngleDeg,
+                    strikeDeg = layer.strikeAzimuthDeg,
+                    r = Color.red(c) / 255f,
+                    g = Color.green(c) / 255f,
+                    b = Color.blue(c) / 255f,
+                    a = 0.55f
+                )
+            }
         }
 
-        structures.filter { it.isVisible && it.kind.name.contains("FAULT") }.forEach { st ->
-            val c = st.colorHex.toInt()
-            drawTiltedStratumSlab(
-                centerY = 0f,
-                halfThickness = 0.015f,
-                dipDeg = st.dipAngleDeg,
-                strikeDeg = 20f,
-                r = Color.red(c) / 255f,
-                g = Color.green(c) / 255f,
-                b = Color.blue(c) / 255f,
-                a = 0.55f
-            )
+        if (showFaults) {
+            structures.filter { it.isVisible && it.kind.name.contains("FAULT") }.forEach { st ->
+                val c = st.colorHex.toInt()
+                drawTiltedStratumSlab(
+                    centerY = 0f,
+                    halfThickness = 0.015f,
+                    dipDeg = st.dipAngleDeg,
+                    strikeDeg = 20f,
+                    r = Color.red(c) / 255f,
+                    g = Color.green(c) / 255f,
+                    b = Color.blue(c) / 255f,
+                    a = 0.55f
+                )
+            }
         }
 
-        boreholes.forEachIndexed { idx, bh ->
-            val startX = -0.9f + idx * 0.6f
-            val inc = Math.toRadians(bh.inclinationDeg.toDouble())
-            val az = Math.toRadians(bh.azimuthDeg.toDouble())
-            val len = (bh.totalDepthM / 120f).coerceIn(0.5f, 2.2f)
-            val dx = (len * cos(inc) * sin(az)).toFloat()
-            val dz = (len * cos(inc) * cos(az)).toFloat()
-            val dy = -(len * sin(inc)).toFloat()
-            draw3DLine(startX, 1.0f, 0f, startX + dx, 1.0f + dy, dz, 0.2f, 1f, 0.4f, 1f)
+        if (showBoreholes && boreholes.isNotEmpty()) {
+            drawRealBoreholes()
         }
+    }
+
+    private fun drawRealBoreholes() {
+        val minX = boreholes.minOf { it.eastingX }
+        val maxX = boreholes.maxOf { it.eastingX }
+        val minY = boreholes.minOf { it.northingY }
+        val maxY = boreholes.maxOf { it.northingY }
+        val minZ = boreholes.minOf { it.elevationZ }
+        val maxZ = boreholes.maxOf { it.elevationZ }
+        val maxDepth = boreholes.maxOf { it.totalDepthM }.coerceAtLeast(10f)
+
+        val spanHoriz = max(maxX - minX, maxY - minY).coerceAtLeast(1.0)
+        val spanZ = (maxZ - minZ).coerceAtLeast(1.0)
+
+        boreholes.forEach { bh ->
+            val sx = if (boreholes.size == 1 || (maxX - minX) < 0.01) 0f
+            else (((bh.eastingX - (minX + maxX) / 2.0) / spanHoriz) * 1.8).toFloat()
+
+            // Northing increases toward North (-Z in OpenGL world)
+            val sz = if (boreholes.size == 1 || (maxY - minY) < 0.01) 0f
+            else (-((bh.northingY - (minY + maxY) / 2.0) / spanHoriz) * 1.8).toFloat()
+
+            val sy = if (boreholes.size == 1 || (maxZ - minZ) < 0.01) 1.05f
+            else (0.75f + ((bh.elevationZ - minZ) / spanZ) * 0.45f).toFloat()
+
+            val incRad = Math.toRadians(bh.inclinationDeg.toDouble())
+            val azRad = Math.toRadians(bh.azimuthDeg.toDouble())
+
+            // Unit direction vector pointing downhole
+            val dirX = (cos(incRad) * sin(azRad)).toFloat()
+            val dirZ = (-cos(incRad) * cos(azRad)).toFloat()
+            val dirY = (-sin(incRad)).toFloat()
+
+            val worldLen = (bh.totalDepthM / maxDepth) * 2.0f
+
+            // Collar cube marker at borehole mouth
+            applyModelRotation()
+            drawCubeAt(sx, sy, sz, 0.055f, 1f, 1f, 1f, 0.95f)
+
+            val sortedIntervals = bh.intervals.sortedBy { it.fromDepthM }
+            if (sortedIntervals.isEmpty()) {
+                // Unlogged borehole core shown in clean metallic blue-gray
+                val ex = sx + dirX * worldLen
+                val ey = sy + dirY * worldLen
+                val ez = sz + dirZ * worldLen
+                drawCylinderSegment(sx, sy, sz, ex, ey, ez, 0.045f, 0.56f, 0.64f, 0.72f, 1f)
+            } else {
+                var cursorM = 0f
+                sortedIntervals.forEach { iv ->
+                    val startM = iv.fromDepthM.coerceIn(0f, bh.totalDepthM)
+                    val endM = iv.toDepthM.coerceIn(startM, bh.totalDepthM)
+                    if (startM > cursorM + 0.05f) {
+                        val f0 = (cursorM / bh.totalDepthM) * worldLen
+                        val f1 = (startM / bh.totalDepthM) * worldLen
+                        drawCylinderSegment(
+                            sx + dirX * f0, sy + dirY * f0, sz + dirZ * f0,
+                            sx + dirX * f1, sy + dirY * f1, sz + dirZ * f1,
+                            0.036f, 0.5f, 0.55f, 0.62f, 0.85f
+                        )
+                    }
+                    if (endM > startM) {
+                        val f0 = (startM / bh.totalDepthM) * worldLen
+                        val f1 = (endM / bh.totalDepthM) * worldLen
+                        val c = iv.colorHex.toInt()
+                        drawCylinderSegment(
+                            sx + dirX * f0, sy + dirY * f0, sz + dirZ * f0,
+                            sx + dirX * f1, sy + dirY * f1, sz + dirZ * f1,
+                            0.055f,
+                            Color.red(c) / 255f,
+                            Color.green(c) / 255f,
+                            Color.blue(c) / 255f,
+                            1f
+                        )
+                    }
+                    cursorM = max(cursorM, endM)
+                }
+                if (cursorM < bh.totalDepthM - 0.05f) {
+                    val f0 = (cursorM / bh.totalDepthM) * worldLen
+                    drawCylinderSegment(
+                        sx + dirX * f0, sy + dirY * f0, sz + dirZ * f0,
+                        sx + dirX * worldLen, sy + dirY * worldLen, sz + dirZ * worldLen,
+                        0.036f, 0.5f, 0.55f, 0.62f, 0.85f
+                    )
+                }
+            }
+
+            // Highlight assay sample intervals with a translucent golden outer sleeve
+            bh.samples.forEach { sample ->
+                val startM = sample.fromDepthM.coerceIn(0f, bh.totalDepthM)
+                val endM = sample.toDepthM.coerceIn(startM, bh.totalDepthM)
+                if (endM > startM) {
+                    val f0 = (startM / bh.totalDepthM) * worldLen
+                    val f1 = (endM / bh.totalDepthM) * worldLen
+                    drawCylinderSegment(
+                        sx + dirX * f0, sy + dirY * f0, sz + dirZ * f0,
+                        sx + dirX * f1, sy + dirY * f1, sz + dirZ * f1,
+                        0.074f, 1f, 0.72f, 0.05f, 0.42f
+                    )
+                }
+            }
+        }
+    }
+
+    private fun drawCylinderSegment(
+        x1: Float, y1: Float, z1: Float,
+        x2: Float, y2: Float, z2: Float,
+        radius: Float,
+        r: Float, g: Float, b: Float, a: Float
+    ) {
+        applyModelRotation()
+        val dx = x2 - x1
+        val dy = y2 - y1
+        val dz = z2 - z1
+        val len = sqrt(dx * dx + dy * dy + dz * dz)
+        if (len < 1e-4f) return
+        val ax = dx / len
+        val ay = dy / len
+        val az = dz / len
+
+        // Pick an arbitrary vector not parallel to axis (ax, ay, az)
+        val upX = if (kotlin.math.abs(ay) < 0.9f) 0f else 1f
+        val upY = if (kotlin.math.abs(ay) < 0.9f) 1f else 0f
+        val upZ = 0f
+
+        // u = normalize(axis x up)
+        var ux = ay * upZ - az * upY
+        var uy = az * upX - ax * upZ
+        var uz = ax * upY - ay * upX
+        val uLen = sqrt(ux * ux + uy * uy + uz * uz).coerceAtLeast(1e-5f)
+        ux /= uLen; uy /= uLen; uz /= uLen
+
+        // v = axis x u
+        val vx = ay * uz - az * uy
+        val vy = az * ux - ax * uz
+        val vz = ax * uy - ay * ux
+
+        val sides = 8
+        val verts = FloatArray(sides * 6 * 3)
+        var idx = 0
+        for (i in 0 until sides) {
+            val a0 = (2.0 * PI * i / sides).toFloat()
+            val a1 = (2.0 * PI * ((i + 1) % sides) / sides).toFloat()
+            val c0 = cos(a0) * radius; val s0 = sin(a0) * radius
+            val c1 = cos(a1) * radius; val s1 = sin(a1) * radius
+
+            val ox0 = ux * c0 + vx * s0; val oy0 = uy * c0 + vy * s0; val oz0 = uz * c0 + vz * s0
+            val ox1 = ux * c1 + vx * s1; val oy1 = uy * c1 + vy * s1; val oz1 = uz * c1 + vz * s1
+
+            val p1x = x1 + ox0; val p1y = y1 + oy0; val p1z = z1 + oz0
+            val p2x = x1 + ox1; val p2y = y1 + oy1; val p2z = z1 + oz1
+            val q1x = x2 + ox0; val q1y = y2 + oy0; val q1z = z2 + oz0
+            val q2x = x2 + ox1; val q2y = y2 + oy1; val q2z = z2 + oz1
+
+            verts[idx++] = p1x; verts[idx++] = p1y; verts[idx++] = p1z
+            verts[idx++] = p2x; verts[idx++] = p2y; verts[idx++] = p2z
+            verts[idx++] = q2x; verts[idx++] = q2y; verts[idx++] = q2z
+
+            verts[idx++] = p1x; verts[idx++] = p1y; verts[idx++] = p1z
+            verts[idx++] = q2x; verts[idx++] = q2y; verts[idx++] = q2z
+            verts[idx++] = q1x; verts[idx++] = q1y; verts[idx++] = q1z
+        }
+        drawTriangles(verts, r, g, b, a)
+    }
+
+    private fun drawCubeAt(cx: Float, cy: Float, cz: Float, s: Float, r: Float, g: Float, b: Float, a: Float) {
+        val verts = floatArrayOf(
+            cx - s, cy + s, cz - s, cx + s, cy + s, cz - s, cx + s, cy + s, cz + s,
+            cx - s, cy + s, cz - s, cx + s, cy + s, cz + s, cx - s, cy + s, cz + s,
+            cx - s, cy - s, cz - s, cx + s, cy - s, cz + s, cx + s, cy - s, cz - s,
+            cx - s, cy - s, cz - s, cx - s, cy - s, cz + s, cx + s, cy - s, cz + s,
+            cx - s, cy - s, cz + s, cx + s, cy - s, cz + s, cx + s, cy + s, cz + s,
+            cx - s, cy - s, cz + s, cx + s, cy + s, cz + s, cx - s, cy + s, cz + s,
+            cx - s, cy - s, cz - s, cx + s, cy + s, cz - s, cx + s, cy - s, cz - s,
+            cx - s, cy - s, cz - s, cx - s, cy + s, cz - s, cx + s, cy + s, cz - s
+        )
+        drawTriangles(verts, r, g, b, a)
+    }
+
+    private fun drawCompassAxes() {
+        applyModelRotation()
+        // North indicator (-Z) in bright cyan
+        drawLinesArray(floatArrayOf(0f, -1.5f, 0f, 0f, -1.5f, -1.65f), 0.2f, 0.85f, 1f, 0.9f, 4f)
+        // East indicator (+X) in warm orange
+        drawLinesArray(floatArrayOf(0f, -1.5f, 0f, 1.65f, -1.5f, 0f), 1f, 0.6f, 0.2f, 0.9f, 4f)
     }
 
     private fun applyModelRotation(extraStrike: Float = 0f, extraDip: Float = 0f, offsetY: Float = 0f) {
@@ -249,15 +453,6 @@ private class Geo3DRenderer : GLSurfaceView.Renderer {
             -s, s, -s,  s, s, -s,   s, s, -s,  s, s, s,   s, s, s,  -s, s, s,   -s, s, s,  -s, s, -s
         )
         drawLinesArray(lines, 0.45f, 0.55f, 0.68f, 0.6f, 2f)
-    }
-
-    private fun draw3DLine(
-        x1: Float, y1: Float, z1: Float,
-        x2: Float, y2: Float, z2: Float,
-        r: Float, g: Float, b: Float, a: Float
-    ) {
-        applyModelRotation()
-        drawLinesArray(floatArrayOf(x1, y1, z1, x2, y2, z2), r, g, b, a, 6f)
     }
 
     private fun drawTriangles(verts: FloatArray, r: Float, g: Float, b: Float, a: Float) {

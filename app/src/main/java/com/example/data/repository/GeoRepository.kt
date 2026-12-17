@@ -12,8 +12,15 @@ class GeoRepository(private val db: GeoLayerDatabase) {
 
     suspend fun getProject(id: Long): ProjectEntity? = db.projectDao().getProjectById(id)
 
-    suspend fun saveProject(project: ProjectEntity): Long =
-        db.projectDao().upsertProject(project.copy(updatedAtMillis = System.currentTimeMillis()))
+    suspend fun saveProject(project: ProjectEntity): Long {
+        val stamped = project.copy(updatedAtMillis = System.currentTimeMillis())
+        return if (stamped.id == 0L) {
+            db.projectDao().insertProject(stamped)
+        } else {
+            db.projectDao().updateProject(stamped)
+            stamped.id
+        }
+    }
 
     suspend fun deleteProject(project: ProjectEntity) = db.projectDao().deleteProject(project)
 
@@ -89,9 +96,7 @@ class GeoRepository(private val db: GeoLayerDatabase) {
             )
         }
         db.sectionDao().replaceSection(projectId, layerEntities, structureEntities)
-        db.projectDao().getProjectById(projectId)?.let {
-            db.projectDao().upsertProject(it.copy(updatedAtMillis = System.currentTimeMillis()))
-        }
+        db.projectDao().touchProject(projectId)
     }
 
     fun observeBoreholes(projectId: Long): Flow<List<BoreholeData>> =
@@ -163,6 +168,17 @@ class GeoRepository(private val db: GeoLayerDatabase) {
 
     suspend fun deleteCatalogItem(item: GeoCatalogItemEntity) {
         db.geoCatalogDao().delete(item)
+    }
+
+    fun observeClinoMeasurements(projectId: Long): Flow<List<ClinoMeasurementEntity>> =
+        db.clinoDao().observeByProject(projectId)
+
+    suspend fun saveClinoMeasurement(measurement: ClinoMeasurementEntity) {
+        db.clinoDao().insert(measurement)
+    }
+
+    suspend fun deleteClinoMeasurement(measurement: ClinoMeasurementEntity) {
+        db.clinoDao().delete(measurement)
     }
 
     suspend fun ensureDefaultSampleProject(): Long {

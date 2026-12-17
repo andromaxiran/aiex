@@ -182,6 +182,16 @@ fun BoreholeScreen(
         var rock by remember { mutableStateOf("سنگ آهک") }
         var desc by remember { mutableStateOf("") }
         var hatch by remember { mutableStateOf(HatchPattern.BRICK) }
+        var colorHex by remember { mutableLongStateOf(0xFF64B5F6L) }
+        val lithoPalette = listOf(
+            "آهک" to 0xFF64B5F6L,
+            "ماسه" to 0xFFFFD54FL,
+            "شیل" to 0xFFA1887FL,
+            "گرانیت" to 0xFFE57373L,
+            "آندزیت" to 0xFF78909CL,
+            "دولومیت" to 0xFF4DD0E1L,
+            "کانه‌زایی" to 0xFFFFB300L
+        )
 
         AlertDialog(
             onDismissRequest = { showAddIntervalFor = null },
@@ -191,6 +201,23 @@ fun BoreholeScreen(
                     OutlinedTextField(value = fromD, onValueChange = { fromD = it }, label = { Text("از عمق (متر)") })
                     OutlinedTextField(value = toD, onValueChange = { toD = it }, label = { Text("تا عمق (متر)") })
                     OutlinedTextField(value = rock, onValueChange = { rock = it }, label = { Text("نام سنگ") })
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        lithoPalette.forEach { (presetName, hex) ->
+                            FilterChip(
+                                selected = colorHex == hex,
+                                onClick = {
+                                    colorHex = hex
+                                    if (rock == "سنگ آهک" || lithoPalette.any { it.first == rock }) {
+                                        rock = presetName
+                                    }
+                                },
+                                label = { Text(presetName, style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                    }
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -212,7 +239,7 @@ fun BoreholeScreen(
                         fromDepthM = fromD.toFloatOrNull() ?: 0f,
                         toDepthM = toD.toFloatOrNull() ?: 10f,
                         rockName = rock,
-                        colorHex = 0xFF64B5F6,
+                        colorHex = colorHex,
                         hatchPattern = hatch,
                         description = desc
                     )

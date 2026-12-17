@@ -15,8 +15,14 @@ interface ProjectDao {
     @Query("SELECT id FROM projects ORDER BY updatedAtMillis DESC LIMIT 1")
     suspend fun getLatestProjectId(): Long?
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsertProject(project: ProjectEntity): Long
+    @Insert
+    suspend fun insertProject(project: ProjectEntity): Long
+
+    @Update
+    suspend fun updateProject(project: ProjectEntity)
+
+    @Query("UPDATE projects SET updatedAtMillis = :updatedAtMillis WHERE id = :projectId")
+    suspend fun touchProject(projectId: Long, updatedAtMillis: Long = System.currentTimeMillis())
 
     @Delete
     suspend fun deleteProject(project: ProjectEntity)
@@ -83,4 +89,16 @@ interface GeoCatalogDao {
 
     @Delete
     suspend fun delete(item: GeoCatalogItemEntity)
+}
+
+@Dao
+interface ClinoDao {
+    @Query("SELECT * FROM clino_measurements WHERE projectId = :projectId ORDER BY recordedAtMillis DESC")
+    fun observeByProject(projectId: Long): Flow<List<ClinoMeasurementEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(measurement: ClinoMeasurementEntity)
+
+    @Delete
+    suspend fun delete(measurement: ClinoMeasurementEntity)
 }
