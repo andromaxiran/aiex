@@ -369,6 +369,107 @@ object GeoExporter {
         return file
     }
 
+    // ========== 4. خروجی نقشه میدانی (GeoJSON / KML) ==========
+
+    fun exportFieldMapGeoJson(
+        context: Context,
+        project: ProjectEntity,
+        features: List<FieldMapFeature>
+    ): File {
+        val featureArray = JSONArray()
+        features.forEach { f ->
+            if (f.coordinates.isEmpty()) return@forEach
+            val geometry = JSONObject().apply {
+                when (f.type) {
+                    MapFeatureType.POINT -> {
+                        put("type", "Point")
+                        put("coordinates", JSONArray().apply {
+                            put(f.coordinates.first().lon)
+                            put(f.coordinates.first().lat)
+                        })
+                    }
+                    MapFeatureType.POLYLINE, MapFeatureType.TRACK -> {
+                        put("type", "LineString")
+                        put("coordinates", JSONArray().apply {
+                            f.coordinates.forEach { p ->
+                                put(JSONArray().apply { put(p.lon); put(p.lat) })
+                            }
+                        })
+                    }
+                    MapFeatureType.POLYGON -> {
+                        put("type", "Polygon")
+                        val ring = JSONArray().apply {
+                            f.coordinates.forEach { p ->
+                                put(JSONArray().apply { put(p.lon); put(p.lat) })
+                            }
+                            if (f.coordinates.size >= 3) {
+                                val first = f.coordinates.first()
+                                put(JSONArray().apply { put(first.lon); put(first.lat) })
+                            }
+                        }
+                        put("coordinates", JSONArray().apply { put(ring) })
+                    }
+                }
+            }
+            val props = JSONObject().apply {
+                put("name", f.name)
+                put("featureType", f.type.name)
+                put("color", String.format("#%06X", 0xFFFFFF and f.colorHex.toInt()))
+                put("notes", f.notes)
+            }
+            featureArray.put(JSONObject().apply {
+                put("type", "Feature")
+                put("properties", props)
+                put("geometry", geometry)
+            })
+        }
+        val root = JSONObject().apply {
+            put("type", "FeatureCollection")
+            put("name", project.name)
+            put("features", featureArray)
+        }
+        val file = File(exportDir(context), "ZaminLayeh_Map_${project.id}_${timestamp()}.geojson")
+        file.writeText(root.toString(2), Charsets.UTF_8)
+        return file
+    }
+
+    fun exportFieldMapKml(
+        context: Context,
+        project: ProjectEntity,
+        features: List<FieldMapFeature>
+    ): File {
+        val sb = StringBuilder()
+        sb.append("""<?xml version="1.0" encoding="UTF-8"?>""").append("\n")
+        sb.append("""<kml xmlns="http://www.opengis.net/kml/2.2">""").append("\n")
+        sb.append("  <Document>\n")
+        sb.append("    <name>${escapeXml(project.name)}</name>\n")
+        features.forEach { f ->
+            if (f.coordinates.isEmpty()) return@forEach
+            sb.append("    <Placemark>\n")
+            sb.append("      <name>${escapeXml(f.name)}</name>\n")
+            if (f.notes.isNotBlank()) {
+                sb.append("      <description>${escapeXml(f.notes)}</description>\n")
+            }
+            val coordsText = buildString {
+                f.coordinates.forEach { p -> append("${p.lon},${p.lat},0 ") }
+                if (f.type == MapFeatureType.POLYGON && f.coordinates.size >= 3) {
+                    val first = f.coordinates.first()
+                    append("${first.lon},${first.lat},0")
+                }
+            }.trim()
+            when (f.type) {
+                MapFeatureType.POINT -> sb.append("      <Point><coordinates>$coordsText</coordinates></Point>\n")
+                MapFeatureType.POLYLINE, MapFeatureType.TRACK -> sb.append("      <LineString><tessellate>1</tessellate><coordinates>$coordsText</coordinates></LineString>\n")
+                MapFeatureType.POLYGON -> sb.append("      <Polygon><outerBoundaryIs><LinearRing><coordinates>$coordsText</coordinates></LinearRing></outerBoundaryIs></Polygon>\n")
+            }
+            sb.append("    </Placemark>\n")
+        }
+        sb.append("  </Document>\n</kml>\n")
+        val file = File(exportDir(context), "ZaminLayeh_Map_${project.id}_${timestamp()}.kml")
+        file.writeText(sb.toString(), Charsets.UTF_8)
+        return file
+    }
+
     fun shareFile(context: Context, file: File, mimeType: String) {
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
         val intent = Intent(Intent.ACTION_SEND).apply {

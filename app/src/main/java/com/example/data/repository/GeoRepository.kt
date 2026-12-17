@@ -181,6 +181,52 @@ class GeoRepository(private val db: GeoLayerDatabase) {
         db.clinoDao().delete(measurement)
     }
 
+    fun observeMapFeatures(projectId: Long): Flow<List<FieldMapFeature>> =
+        db.fieldMapDao().observeByProject(projectId).map { list ->
+            list.map { e ->
+                FieldMapFeature(
+                    id = e.id,
+                    projectId = e.projectId,
+                    name = e.name,
+                    type = runCatching { MapFeatureType.valueOf(e.featureType) }.getOrDefault(MapFeatureType.POINT),
+                    colorHex = e.colorHex,
+                    coordinates = GeoJsonCodec.decodeLatLonPoints(e.coordinatesJson),
+                    notes = e.notes,
+                    createdAtMillis = e.createdAtMillis
+                )
+            }
+        }
+
+    suspend fun upsertMapFeature(feature: FieldMapFeature) {
+        db.fieldMapDao().upsert(
+            MapFeatureEntity(
+                id = feature.id,
+                projectId = feature.projectId,
+                name = feature.name,
+                featureType = feature.type.name,
+                colorHex = feature.colorHex,
+                coordinatesJson = GeoJsonCodec.encodeLatLonPoints(feature.coordinates),
+                notes = feature.notes,
+                createdAtMillis = feature.createdAtMillis
+            )
+        )
+    }
+
+    suspend fun deleteMapFeature(feature: FieldMapFeature) {
+        db.fieldMapDao().delete(
+            MapFeatureEntity(
+                id = feature.id,
+                projectId = feature.projectId,
+                name = feature.name,
+                featureType = feature.type.name,
+                colorHex = feature.colorHex,
+                coordinatesJson = "",
+                notes = feature.notes,
+                createdAtMillis = feature.createdAtMillis
+            )
+        )
+    }
+
     suspend fun ensureDefaultSampleProject(): Long {
         val existingId = db.projectDao().getLatestProjectId()
         if (existingId != null) return existingId
@@ -280,6 +326,31 @@ class GeoRepository(private val db: GeoLayerDatabase) {
                     AssaySample(sampleCode = "S-102", fromDepthM = 135f, toDepthM = 160f, elementName = "Cu (%)", gradeValue = 1.42f),
                     AssaySample(sampleCode = "S-103", fromDepthM = 160f, toDepthM = 180f, elementName = "Cu (%)", gradeValue = 0.64f)
                 )
+            )
+        )
+        upsertMapFeature(
+            FieldMapFeature(
+                projectId = id,
+                name = "رخنمون معدنی نمونه",
+                type = MapFeatureType.POINT,
+                colorHex = 0xFFFFB300,
+                coordinates = listOf(LatLonPoint(29.9465, 55.8685)),
+                notes = "نقطه برداشت صحرایی و موقعیت گمانه BH-01"
+            )
+        )
+        upsertMapFeature(
+            FieldMapFeature(
+                projectId = id,
+                name = "محدوده اکتشافی A1",
+                type = MapFeatureType.POLYGON,
+                colorHex = 0xFF00ACC1,
+                coordinates = listOf(
+                    LatLonPoint(29.9500, 55.8620),
+                    LatLonPoint(29.9510, 55.8730),
+                    LatLonPoint(29.9430, 55.8745),
+                    LatLonPoint(29.9425, 55.8635)
+                ),
+                notes = "زون دگرسانی فیلیک و پتانسیل مس"
             )
         )
         return id

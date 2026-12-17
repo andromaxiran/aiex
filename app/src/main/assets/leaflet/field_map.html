@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>نقشه میدانی زمین‌لایه</title>
+  <link rel="stylesheet" href="./leaflet.css" />
+  <style>
+    html, body, #map {
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      padding: 0;
+      background: #102027;
+      overflow: hidden;
+      font-family: sans-serif;
+    }
+    .crosshair {
+      position: fixed;
+      top: 50%;
+      left: 50%;
+      width: 28px;
+      height: 28px;
+      margin-left: -14px;
+      margin-top: -14px;
+      pointer-events: none;
+      z-index: 900;
+    }
+    .crosshair::before,
+    .crosshair::after {
+      content: "";
+      position: absolute;
+      background: rgba(255, 255, 255, 0.92);
+      box-shadow: 0 0 3px rgba(0, 0, 0, 0.9);
+    }
+    .crosshair::before {
+      left: 13px;
+      top: 0;
+      width: 2px;
+      height: 28px;
+    }
+    .crosshair::after {
+      top: 13px;
+      left: 0;
+      height: 2px;
+      width: 28px;
+    }
+    .leaflet-popup-content {
+      direction: rtl;
+      text-align: right;
+      font-size: 13px;
+      line-height: 1.5;
+    }
+    .feature-label {
+      background: rgba(15, 23, 42, 0.82);
+      color: #ffffff;
+      border: 1px solid rgba(255, 255, 255, 0.35);
+      border-radius: 6px;
+      padding: 2px 6px;
+      font-size: 11px;
+      font-weight: bold;
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
+    }
+  </style>
+</head>
+<body>
+  <div id="map"></div>
+  <div class="crosshair"></div>
+
+  <script src="./leaflet.js"></script>
+  <script>
+    const map = L.map('map', {
+      center: [29.9465, 55.8685],
+      zoom: 14,
+      zoomControl: false,
+      attributionControl: true
+    });
+
+    // Offline subtle grid fallback under tile layers
+    const OfflineGrid = L.GridLayer.extend({
+      createTile: function(coords) {
+        const tile = document.createElement('canvas');
+        const size = this.getTileSize();
+        tile.width = size.x;
+        tile.height = size.y;
+        const ctx = tile.getContext('2d');
+        ctx.fillStyle = '#18262f';
+        ctx.fillRect(0, 0, size.x, size.y);
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.16)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(0, 0, size.x, size.y);
+        ctx.beginPath();
+        ctx.moveTo(size.x / 2, 0);
+        ctx.lineTo(size.x / 2, size.y);
+        ctx.moveTo(0, size.y / 2);
+        ctx.lineTo(size.x, size.y / 2);
+        ctx.stroke();
+        ctx.fillStyle = 'rgba(148, 163, 184, 0.35)';
+        ctx.font = '10px monospace';
+        ctx.fillText('Z' + coords.z + ' (' + coords.x + ',' + coords.y + ')', 8, 16);
+        return tile;
+      }
+    });
+    new OfflineGrid().addTo(map);
+
+    const satLayer = L.tileLayer(
+      'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+      { maxZoom: 19, attribution: 'Esri World Imagery' }
+    );
+    const hybridLabels = L.tileLayer(
+      'https://{s}.basemaps.cartocdn.com/light_only_labels/{z}/{x}/{y}{r}.png',
+      { maxZoom: 19, subdomains: 'abcd', attribution: 'Carto Labels' }
+    );
+    const hybridGroup = L.layerGroup([satLayer, hybridLabels]);
+    const topoLayer = L.tileLayer(
+      'https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png',
+      { maxZoom: 17, subdomains: 'abc', attribution: 'OpenTopoMap' }
+    );
+    const osmLayer = L.tileLayer(
+      'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+      { maxZoom: 19, attribution: 'OpenStreetMap' }
+    );
+
+    let currentBase = hybridGroup.addTo(map);
+
+    const savedGroup = L.layerGroup().addTo(map);
+    const trackGroup = L.layerGroup().addTo(map);
+    const draftGroup = L.layerGroup().addTo(map);
+    const gpsGroup = L.layerGroup().addTo(map);
+
+    function setBaseLayer(mode) {
+      if (currentBase) {
+        map.removeLayer(currentBase);
+      }
+      if (mode === 'satellite') {
+        currentBase = satLayer.addTo(map);
+      } else if (mode === 'topo') {
+        currentBase = topoLayer.addTo(map);
+      } else if (mode === 'osm') {
+        currentBase = osmLayer.addTo(map);
+      } else {
+        currentBase = hybridGroup.addTo(map);
+      }
+    }
+
+    function escapeHtml(text) {
+      return String(text || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+    }
+
+    function setFeaturesJson(jsonStr) {
+      savedGroup.clearLayers();
+      let items = [];
+      try {
+        items = JSON.parse(jsonStr);
+      } catch (e) {
+        return;
+      }
+      items.forEach(item => {
+        const coords = (item.coords || []).map(c => [c.lat, c.lon]);
+        if (!coords.length) return;
+        const color = item.color || '#FFB300';
+        const popupHtml = '<b>' + escapeHtml(item.name) + '</b>' +
+          (item.metric ? '<br/>' + escapeHtml(item.metric) : '') +
+          (item.notes ? '<br/><small>' + escapeHtml(item.notes) + '</small>' : '');
+
+        if (item.type === 'POINT') {
+          const marker = L.circleMarker(coords[0], {
+            radius: 8,
+            color: '#ffffff',
+            weight: 2,
+            fillColor: color,
+            fillOpacity: 0.95
+          });
+          marker.bindTooltip(escapeHtml(item.name), {
+            permanent: true,
+            direction: 'top',
+            offset: [0, -8],
+            className: 'feature-label'
+          });
+          marker.bindPopup(popupHtml);
+          marker.addTo(savedGroup);
+        } else if (item.type === 'POLYLINE' && coords.length >= 2) {
+          const line = L.polyline(coords, {
+            color: color,
+            weight: 4,
+            opacity: 0.92
+          });
+          line.bindPopup(popupHtml);
+          line.addTo(savedGroup);
+        } else if (item.type === 'TRACK' && coords.length >= 2) {
+          const trackLine = L.polyline(coords, {
+            color: color,
+            weight: 5,
+            opacity: 0.95
+          });
+          trackLine.bindPopup(popupHtml);
+          trackLine.addTo(savedGroup);
+          L.circleMarker(coords[0], {
+            radius: 5,
+            color: '#ffffff',
+            weight: 2,
+            fillColor: '#2E7D32',
+            fillOpacity: 1
+          }).bindTooltip('شروع ترک').addTo(savedGroup);
+          L.circleMarker(coords[coords.length - 1], {
+            radius: 5,
+            color: '#ffffff',
+            weight: 2,
+            fillColor: '#C62828',
+            fillOpacity: 1
+          }).bindTooltip('پایان ترک').addTo(savedGroup);
+        } else if (item.type === 'POLYGON' && coords.length >= 3) {
+          const poly = L.polygon(coords, {
+            color: color,
+            weight: 3,
+            fillColor: color,
+            fillOpacity: 0.28
+          });
+          poly.bindTooltip(escapeHtml(item.name), {
+            sticky: true,
+            className: 'feature-label'
+          });
+          poly.bindPopup(popupHtml);
+          poly.addTo(savedGroup);
+        }
+      });
+    }
+
+    function setDraftJson(mode, color, jsonStr) {
+      draftGroup.clearLayers();
+      let pts = [];
+      try {
+        pts = JSON.parse(jsonStr).map(c => [c.lat, c.lon]);
+      } catch (e) {
+        return;
+      }
+      if (!pts.length) return;
+
+      if (mode === 'POLYGON' && pts.length >= 3) {
+        L.polygon(pts, {
+          color: color,
+          weight: 2.5,
+          dashArray: '6, 6',
+          fillColor: color,
+          fillOpacity: 0.22
+        }).addTo(draftGroup);
+      } else if (pts.length >= 2) {
+        L.polyline(pts, {
+          color: color,
+          weight: 3,
+          dashArray: '6, 6'
+        }).addTo(draftGroup);
+      }
+
+      pts.forEach((pt, idx) => {
+        L.circleMarker(pt, {
+          radius: idx === pts.length - 1 ? 7 : 5,
+          color: '#ffffff',
+          weight: 2,
+          fillColor: color,
+          fillOpacity: 1
+        }).addTo(draftGroup);
+      });
+    }
+
+    function setActiveTrackJson(color, jsonStr) {
+      trackGroup.clearLayers();
+      let pts = [];
+      try {
+        pts = JSON.parse(jsonStr).map(c => [c.lat, c.lon]);
+      } catch (e) {
+        return;
+      }
+      if (!pts.length) return;
+      if (pts.length >= 2) {
+        L.polyline(pts, {
+          color: color || '#FF5722',
+          weight: 5,
+          opacity: 0.95
+        }).addTo(trackGroup);
+      }
+      L.circleMarker(pts[0], {
+        radius: 6,
+        color: '#ffffff',
+        weight: 2,
+        fillColor: '#2E7D32',
+        fillOpacity: 1
+      }).addTo(trackGroup);
+      const last = pts[pts.length - 1];
+      L.circleMarker(last, {
+        radius: 6,
+        color: '#ffffff',
+        weight: 2,
+        fillColor: color || '#FF5722',
+        fillOpacity: 1
+      }).addTo(trackGroup);
+    }
+
+    function panToPoint(lat, lon, zoom) {
+      map.setView([lat, lon], zoom || map.getZoom(), { animate: true });
+    }
+
+    function zoomIn() {
+      map.zoomIn();
+    }
+
+    function zoomOut() {
+      map.zoomOut();
+    }
+
+    function setUserLocation(lat, lon, accuracy) {
+      gpsGroup.clearLayers();
+      if (accuracy && accuracy > 0) {
+        L.circle([lat, lon], {
+          radius: accuracy,
+          color: '#2196F3',
+          weight: 1,
+          fillColor: '#2196F3',
+          fillOpacity: 0.14
+        }).addTo(gpsGroup);
+      }
+      L.circleMarker([lat, lon], {
+        radius: 8,
+        color: '#ffffff',
+        weight: 3,
+        fillColor: '#1E88E5',
+        fillOpacity: 1
+      }).bindPopup('موقعیت GPS فعلی شما').addTo(gpsGroup);
+    }
+
+    function notifyCenter() {
+      if (window.AndroidBridge && AndroidBridge.onCenterChanged) {
+        const c = map.getCenter();
+        AndroidBridge.onCenterChanged(c.lat, c.lng, map.getZoom());
+      }
+    }
+
+    function addCenterPoint() {
+      if (window.AndroidBridge && AndroidBridge.onMapTap) {
+        const c = map.getCenter();
+        AndroidBridge.onMapTap(c.lat, c.lng);
+      }
+    }
+
+    map.on('click', function(e) {
+      if (window.AndroidBridge && AndroidBridge.onMapTap) {
+        AndroidBridge.onMapTap(e.latlng.lat, e.latlng.lng);
+      }
+    });
+
+    map.on('moveend zoomend', notifyCenter);
+    map.whenReady(notifyCenter);
+  </script>
+</body>
+</html>

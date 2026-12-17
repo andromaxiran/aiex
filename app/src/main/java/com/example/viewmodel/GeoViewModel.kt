@@ -11,6 +11,7 @@ import com.example.data.local.entity.GeoCatalogItemEntity
 import com.example.data.local.entity.ProjectEntity
 import java.util.UUID
 import com.example.data.repository.GeoRepository
+import com.example.domain.calc.GeoCalculator
 import com.example.domain.model.*
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -50,6 +51,17 @@ class GeoViewModel(app: Application) : AndroidViewModel(app) {
     val clinoMeasurements: StateFlow<List<ClinoMeasurementEntity>> = _currentProjectId.flatMapLatest { pid ->
         repo.observeClinoMeasurements(pid)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val mapFeatures: StateFlow<List<FieldMapFeature>> = _currentProjectId.flatMapLatest { pid ->
+        repo.observeMapFeatures(pid)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val isTracking = MutableStateFlow(false)
+    val isTrackPaused = MutableStateFlow(false)
+    val trackPoints = MutableStateFlow<List<LatLonPoint>>(emptyList())
+    val trackElapsedMillis = MutableStateFlow(0L)
+    private var trackTimerJob: Job? = null
+    private var lastTrackTickMillis: Long = 0L
 
     val toolMode = MutableStateFlow(ToolMode.DRAW_LAYER)
     val selectedLayerId = MutableStateFlow<String?>(null)
@@ -288,6 +300,108 @@ class GeoViewModel(app: Application) : AndroidViewModel(app) {
 
     fun deleteClinoMeasurement(measurement: ClinoMeasurementEntity) {
         viewModelScope.launch { repo.deleteClinoMeasurement(measurement) }
+    }
+
+    fun saveMapFeature(
+        name: String,
+        type: MapFeatureType,
+        colorHex: Long,
+        coordinates: List<LatLonPoint>,
+        notes: String = "",
+        existingId: String? = null
+    ) {
+        if (coordinates.isEmpty()) return
+        val pid = _currentProjectId.value
+        val fallbackName = when (type) {
+            MapFeatureType.POINT -> "نقطه ${mapFeatures.value.count { it.type == MapFeatureType.POINT } + 1}"
+            MapFeatureType.POLYLINE -> "مسیر ${mapFeatures.value.count { it.type == MapFeatureType.POLYLINE } + 1}"
+            MapFeatureType.POLYGON -> "چندضلعی ${mapFeatures.value.count { it.type == MapFeatureType.POLYGON } + 1}"
+            MapFeatureType.TRACK -> "ترک ${mapFeatures.value.count { it.type == MapFeatureType.TRACK } + 1}"
+        }
+        viewModelScope.launch {
+            repo.upsertMapFeature(
+                FieldMapFeature(
+                    id = existingId ?: UUID.randomUUID().toString(),
+                    projectId = pid,
+                    name = name.ifBlank { fallbackName },
+                    type = type,
+                    colorHex = colorHex,
+                    coordinates = coordinates,
+                    notes = notes
+                )
+            )
+        }
+    }
+
+    fun deleteMapFeature(feature: FieldMapFeature) {
+        viewModelScope.launch { repo.deleteMapFeature(feature) }
+    }
+
+    fun startTrack() {
+        trackPoints.value = emptyList()
+        trackElapsedMillis.value = 0L
+        isTrackPaused.value = false
+        isTracking.value = true
+        startTrackTimer()
+    }
+
+    fun pauseOrResumeTrack() {
+        if (!isTracking.value) return
+        val pausing = !isTrackPaused.value
+        isTrackPaused.value = pausing
+        if (pausing) {
+            trackTimerJob?.cancel()
+        } else {
+            startTrackTimer()
+        }
+    }
+
+    fun appendTrackPoint(lat: Double, lon: Double, minStepMeters: Double = 3.0) {
+        if (!isTracking.value || isTrackPaused.value) return
+        val current = trackPoints.value
+        val last = current.lastOrNull()
+        if (last != null) {
+            val dist = GeoCalculator.haversineMeters(last.lat, last.lon, lat, lon)
+            if (dist < minStepMeters) return
+        }
+        trackPoints.value = current + LatLonPoint(lat, lon)
+    }
+
+    fun cancelTrack() {
+        trackTimerJob?.cancel()
+        isTracking.value = false
+        isTrackPaused.value = false
+        trackPoints.value = emptyList()
+        trackElapsedMillis.value = 0L
+    }
+
+    fun finishAndSaveTrack(name: String, colorHex: Long, notes: String) {
+        val pts = trackPoints.value
+        if (pts.size >= 2) {
+            saveMapFeature(
+                name = name,
+                type = MapFeatureType.TRACK,
+                colorHex = colorHex,
+                coordinates = pts,
+                notes = notes
+            )
+        }
+        cancelTrack()
+    }
+
+    private fun startTrackTimer() {
+        trackTimerJob?.cancel()
+        lastTrackTickMillis = System.currentTimeMillis()
+        trackTimerJob = viewModelScope.launch {
+            while (true) {
+                delay(1000)
+                val now = System.currentTimeMillis()
+                if (isTracking.value && !isTrackPaused.value) {
+                    trackElapsedMillis.value += (now - lastTrackTickMillis).coerceAtLeast(0L)
+                }
+                lastTrackTickMillis = now
+            }
+        }
     }
 
     private fun scheduleAutoSave() {

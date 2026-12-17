@@ -84,4 +84,38 @@ object GeoCalculator {
         val pixelArea = abs(sum) / 2.0
         return pixelArea * metersPerPixel * metersPerPixel
     }
+
+    fun haversineMeters(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
+        val r = 6371000.0
+        val dLat = Math.toRadians(lat2 - lat1)
+        val dLon = Math.toRadians(lon2 - lon1)
+        val a = sin(dLat / 2.0).pow(2) +
+            cos(Math.toRadians(lat1)) * cos(Math.toRadians(lat2)) * sin(dLon / 2.0).pow(2)
+        return 2.0 * r * atan2(sqrt(a), sqrt(1.0 - a))
+    }
+
+    fun polylineLengthMeters(points: List<com.example.domain.model.LatLonPoint>): Double {
+        if (points.size < 2) return 0.0
+        var total = 0.0
+        for (i in 0 until points.lastIndex) {
+            total += haversineMeters(points[i].lat, points[i].lon, points[i + 1].lat, points[i + 1].lon)
+        }
+        return total
+    }
+
+    fun geographicPolygonAreaSqMeters(points: List<com.example.domain.model.LatLonPoint>): Double {
+        if (points.size < 3) return 0.0
+        val r = 6371000.0
+        var sum = 0.0
+        for (i in points.indices) {
+            val p1 = points[i]
+            val p2 = points[(i + 1) % points.size]
+            val lon1 = Math.toRadians(p1.lon)
+            val lon2 = Math.toRadians(p2.lon)
+            val lat1 = Math.toRadians(p1.lat)
+            val lat2 = Math.toRadians(p2.lat)
+            sum += (lon2 - lon1) * (2.0 + sin(lat1) + sin(lat2))
+        }
+        return abs(sum * r * r / 2.0)
+    }
 }

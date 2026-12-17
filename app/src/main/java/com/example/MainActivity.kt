@@ -26,6 +26,7 @@ object Routes {
     const val DATABASE = "database"
     const val CALCULATORS = "calculators"
     const val CLINO = "clino"
+    const val FIELD_MAP = "field_map"
     const val ABOUT = "about"
 }
 
@@ -82,6 +83,9 @@ class MainActivity : ComponentActivity() {
                                 onBack = { nav.popBackStack() },
                                 onOpenEditor = { nav.navigate(Routes.EDITOR) }
                             )
+                        }
+                        composable(Routes.FIELD_MAP) {
+                            FieldMapScreen(vm = vm, onBack = { nav.popBackStack() })
                         }
                         composable(Routes.ABOUT) {
                             AboutScreen(onBack = { nav.popBackStack() })

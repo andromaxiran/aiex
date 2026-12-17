@@ -129,3 +129,26 @@ data class ClinoMeasurementEntity(
     val strikeDeg: Float,
     val recordedAtMillis: Long = System.currentTimeMillis()
 )
+
+@Entity(
+    tableName = "map_features",
+    foreignKeys = [
+        ForeignKey(
+            entity = ProjectEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["projectId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [Index("projectId")]
+)
+data class MapFeatureEntity(
+    @PrimaryKey val id: String,
+    val projectId: Long,
+    val name: String,
+    val featureType: String,
+    val colorHex: Long,
+    val coordinatesJson: String,
+    val notes: String,
+    val createdAtMillis: Long = System.currentTimeMillis()
+)

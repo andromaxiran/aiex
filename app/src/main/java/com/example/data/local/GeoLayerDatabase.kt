@@ -16,9 +16,10 @@ import com.example.data.local.entity.*
         StructureEntity::class,
         BoreholeEntity::class,
         GeoCatalogItemEntity::class,
-        ClinoMeasurementEntity::class
+        ClinoMeasurementEntity::class,
+        MapFeatureEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class GeoLayerDatabase : RoomDatabase() {
@@ -27,6 +28,7 @@ abstract class GeoLayerDatabase : RoomDatabase() {
     abstract fun boreholeDao(): BoreholeDao
     abstract fun geoCatalogDao(): GeoCatalogDao
     abstract fun clinoDao(): ClinoDao
+    abstract fun fieldMapDao(): FieldMapDao
 
     companion object {
         @Volatile
@@ -52,6 +54,27 @@ abstract class GeoLayerDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `map_features` (
+                        `id` TEXT NOT NULL PRIMARY KEY,
+                        `projectId` INTEGER NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `featureType` TEXT NOT NULL,
+                        `colorHex` INTEGER NOT NULL,
+                        `coordinatesJson` TEXT NOT NULL,
+                        `notes` TEXT NOT NULL,
+                        `createdAtMillis` INTEGER NOT NULL,
+                        FOREIGN KEY(`projectId`) REFERENCES `projects`(`id`) ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_map_features_projectId` ON `map_features` (`projectId`)")
+            }
+        }
+
         fun getInstance(context: Context): GeoLayerDatabase {
             return INSTANCE ?: synchronized(this) {
                 Room.databaseBuilder(
@@ -59,7 +82,7 @@ abstract class GeoLayerDatabase : RoomDatabase() {
                     GeoLayerDatabase::class.java,
                     "geolayer_offline.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { INSTANCE = it }
             }

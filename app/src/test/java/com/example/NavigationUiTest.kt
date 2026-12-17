@@ -27,6 +27,7 @@ class NavigationUiTest {
             "menu_layers",
             "menu_boreholes",
             "menu_clino",
+            "menu_field_map",
             "menu_3d",
             "menu_export",
             "menu_database",

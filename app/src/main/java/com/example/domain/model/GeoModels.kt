@@ -112,6 +112,29 @@ data class SectionSnapshot(
     val structures: List<GeoStructureItem>
 )
 
+enum class MapFeatureType(val titleFa: String) {
+    POINT("نقطه"),
+    POLYLINE("خط / مسیر"),
+    POLYGON("چندضلعی"),
+    TRACK("ترک GPS")
+}
+
+data class LatLonPoint(
+    val lat: Double,
+    val lon: Double
+)
+
+data class FieldMapFeature(
+    val id: String = UUID.randomUUID().toString(),
+    val projectId: Long,
+    val name: String,
+    val type: MapFeatureType,
+    val colorHex: Long,
+    val coordinates: List<LatLonPoint>,
+    val notes: String = "",
+    val createdAtMillis: Long = System.currentTimeMillis()
+)
+
 object GeoJsonCodec {
     fun encodePoints(points: List<GeoPoint2D>): String {
         val arr = JSONArray()
@@ -205,6 +228,28 @@ object GeoJsonCodec {
                         gradeValue = o.getDouble("grade").toFloat()
                     )
                 )
+            }
+        }
+    }
+
+    fun encodeLatLonPoints(points: List<LatLonPoint>): String {
+        val arr = JSONArray()
+        points.forEach {
+            arr.put(JSONObject().apply {
+                put("lat", it.lat)
+                put("lon", it.lon)
+            })
+        }
+        return arr.toString()
+    }
+
+    fun decodeLatLonPoints(raw: String): List<LatLonPoint> {
+        if (raw.isBlank()) return emptyList()
+        val arr = JSONArray(raw)
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                add(LatLonPoint(o.getDouble("lat"), o.getDouble("lon")))
             }
         }
     }

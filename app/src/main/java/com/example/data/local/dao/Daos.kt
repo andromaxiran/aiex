@@ -102,3 +102,15 @@ interface ClinoDao {
     @Delete
     suspend fun delete(measurement: ClinoMeasurementEntity)
 }
+
+@Dao
+interface FieldMapDao {
+    @Query("SELECT * FROM map_features WHERE projectId = :projectId ORDER BY createdAtMillis DESC")
+    fun observeByProject(projectId: Long): Flow<List<MapFeatureEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(feature: MapFeatureEntity)
+
+    @Delete
+    suspend fun delete(feature: MapFeatureEntity)
+}

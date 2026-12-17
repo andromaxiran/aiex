@@ -93,4 +93,50 @@ class GeoLayerCoreTest {
         assertEquals(270.0, GeoCalculator.strikeFromDipDirection(0.0), 0.01)
         assertEquals(90.0, GeoCalculator.strikeFromDipDirection(180.0), 0.01)
     }
+
+    @Test
+    fun `field map features persist and export to geojson and kml`() = runTest {
+        val pid = repo.ensureDefaultSampleProject()
+        val project = repo.getProject(pid)!!
+        val initial = repo.observeMapFeatures(pid).first()
+        assertEquals(2, initial.size)
+
+        val line = FieldMapFeature(
+            projectId = pid,
+            name = "مسیر پیمایش 1",
+            type = MapFeatureType.POLYLINE,
+            colorHex = 0xFFE53935,
+            coordinates = listOf(LatLonPoint(29.9465, 55.8685), LatLonPoint(29.9555, 55.8685)),
+            notes = "رگه کوارتز"
+        )
+        repo.upsertMapFeature(line)
+
+        val track = FieldMapFeature(
+            projectId = pid,
+            name = "ترک پیمایش صحرایی",
+            type = MapFeatureType.TRACK,
+            colorHex = 0xFFFF5722,
+            coordinates = listOf(
+                LatLonPoint(29.9465, 55.8685),
+                LatLonPoint(29.9475, 55.8695),
+                LatLonPoint(29.9485, 55.8705)
+            ),
+            notes = "مدت پیمایش: 01:30"
+        )
+        repo.upsertMapFeature(track)
+
+        val after = repo.observeMapFeatures(pid).first()
+        assertEquals(4, after.size)
+
+        val lengthM = GeoCalculator.polylineLengthMeters(line.coordinates)
+        assertTrue(lengthM in 950.0..1050.0)
+
+        val poly = after.first { it.type == MapFeatureType.POLYGON }
+        assertTrue(GeoCalculator.geographicPolygonAreaSqMeters(poly.coordinates) > 10000.0)
+
+        val geoJson = GeoExporter.exportFieldMapGeoJson(context, project, after)
+        val kml = GeoExporter.exportFieldMapKml(context, project, after)
+        assertTrue(geoJson.exists() && geoJson.readText().contains("FeatureCollection") && geoJson.readText().contains("TRACK"))
+        assertTrue(kml.exists() && kml.readText().contains("<kml") && kml.readText().contains("ترک پیمایش صحرایی"))
+    }
 }
