@@ -10,6 +10,8 @@ import android.location.LocationManager
 import android.os.Handler
 import android.os.Looper
 import android.webkit.JavascriptInterface
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -62,6 +64,8 @@ import java.util.Locale
 private enum class BaseMapStyle(val key: String, val titleFa: String) {
     HYBRID("hybrid", "ماهواره‌ای + برچسب"),
     SATELLITE("satellite", "ماهواره‌ای خالص"),
+    SENTINEL("sentinel", "Sentinel-2 رایگان"),
+    ESRI("esri", "Esri ماهواره‌ای"),
     TOPO("topo", "توپوگرافی (Topo)"),
     OSM("osm", "نقشه معابر (OSM)")
 }
@@ -75,7 +79,8 @@ private enum class MapDrawMode(val titleFa: String) {
 
 private class FieldMapJsBridge(
     private val onTap: (Double, Double) -> Unit,
-    private val onCenter: (Double, Double, Int) -> Unit
+    private val onCenter: (Double, Double, Int) -> Unit,
+    private val onTileError: (String) -> Unit
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -87,6 +92,11 @@ private class FieldMapJsBridge(
     @JavascriptInterface
     fun onCenterChanged(lat: Double, lon: Double, zoom: Int) {
         mainHandler.post { onCenter(lat, lon, zoom) }
+    }
+
+    @JavascriptInterface
+    fun onTileError(mode: String) {
+        mainHandler.post { onTileError(mode) }
     }
 }
 
@@ -477,13 +487,12 @@ fun FieldMapScreen(
                             @SuppressLint("SetJavaScriptEnabled")
                             settings.javaScriptEnabled = true
                             settings.domStorageEnabled = true
+                            settings.loadsImagesAutomatically = true
+                            settings.blockNetworkImage = false
                             settings.cacheMode = WebSettings.LOAD_DEFAULT
-                            settings.allowFileAccess = true
-                            @Suppress("DEPRECATION")
-                            settings.allowFileAccessFromFileURLs = false
-                            @Suppress("DEPRECATION")
-                            settings.allowUniversalAccessFromFileURLs = false
                             settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                            settings.userAgentString =
+                                "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
 
                             addJavascriptInterface(
                                 FieldMapJsBridge(
@@ -492,16 +501,45 @@ fun FieldMapScreen(
                                         centerLat = lat
                                         centerLon = lon
                                         currentZoom = zoom
+                                    },
+                                    onTileError = { mode ->
+                                        if (mode == "esri") {
+                                            baseMap = BaseMapStyle.SENTINEL
+                                            statusMessage = "سرور Esri در دسترس نبود؛ به نقشه ماهواره‌ای رایگان Sentinel-2 تغییر یافت."
+                                        } else {
+                                            statusMessage = "دریافت تصاویر لایه فعلی با مشکل مواجه شد؛ اتصال اینترنت یا لایه دیگر را امتحان کنید."
+                                        }
                                     }
                                 ),
                                 "AndroidBridge"
                             )
                             webViewClient = object : WebViewClient() {
+                                override fun shouldInterceptRequest(
+                                    view: WebView?,
+                                    request: WebResourceRequest?
+                                ): WebResourceResponse? {
+                                    val url = request?.url ?: return null
+                                    if (url.host == "appassets.androidplatform.net") {
+                                        val assetPath = url.path?.removePrefix("/assets/")?.removePrefix("/") ?: return null
+                                        val mime = when {
+                                            assetPath.endsWith(".html") -> "text/html"
+                                            assetPath.endsWith(".js") -> "application/javascript"
+                                            assetPath.endsWith(".css") -> "text/css"
+                                            assetPath.endsWith(".png") -> "image/png"
+                                            else -> "application/octet-stream"
+                                        }
+                                        return runCatching {
+                                            WebResourceResponse(mime, "UTF-8", ctx.assets.open(assetPath))
+                                        }.getOrNull()
+                                    }
+                                    return super.shouldInterceptRequest(view, request)
+                                }
+
                                 override fun onPageFinished(view: WebView?, url: String?) {
                                     mapReady = true
                                 }
                             }
-                            loadUrl("file:///android_asset/leaflet/field_map.html")
+                            loadUrl("https://appassets.androidplatform.net/assets/leaflet/field_map.html")
                             webViewRef = this
                         }
                     },
