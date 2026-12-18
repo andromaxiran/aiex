@@ -18,6 +18,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.domain.calc.BlockGridResolution
 import com.example.domain.calc.OreReserveEstimator
 import com.example.domain.calc.ReserveEstimationMethod
 import com.example.ui.components.Geo3DViewer
@@ -48,6 +49,7 @@ fun Viewer3DScreen(
         mutableStateOf(availableElements.firstOrNull() ?: "")
     }
     var method by remember { mutableStateOf(ReserveEstimationMethod.BLOCK_MODEL_IDW) }
+    var gridResolution by remember { mutableStateOf(BlockGridResolution.STANDARD) }
     var cutoffText by remember { mutableStateOf("0.3") }
     var sgText by remember { mutableStateOf("2.70") }
     var bufferText by remember { mutableStateOf("25") }
@@ -56,7 +58,7 @@ fun Viewer3DScreen(
     val sgVal = sgText.trim().replace(',', '.').toDoubleOrNull()?.coerceIn(1.2, 6.0) ?: 2.70
     val bufferVal = bufferText.trim().replace(',', '.').toDoubleOrNull()?.coerceIn(5.0, 250.0) ?: 25.0
 
-    val reserveEstimate = remember(boreholes, selectedElement, method, cutoffVal, sgVal, bufferVal) {
+    val reserveEstimate = remember(boreholes, selectedElement, method, gridResolution, cutoffVal, sgVal, bufferVal) {
         if (boreholes.isEmpty() || selectedElement.isBlank()) {
             null
         } else {
@@ -66,7 +68,8 @@ fun Viewer3DScreen(
                 cutoffGrade = cutoffVal,
                 specificGravity = sgVal,
                 bufferMarginM = bufferVal,
-                method = method
+                method = method,
+                gridResolution = gridResolution
             )
         }
     }
@@ -162,13 +165,13 @@ fun Viewer3DScreen(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        "ذخیره ${reserveEstimate.elementName}: ${formatTonnage(reserveEstimate.oreTonnageTonnes)}",
+                                        "برآورد اولیه ${reserveEstimate.elementName}: ${formatTonnage(reserveEstimate.oreTonnageTonnes)} (±${"%.0f".format(Locale.US, reserveEstimate.uncertaintyPercent)}%)",
                                         style = MaterialTheme.typography.labelLarge,
                                         fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.onPrimaryContainer
                                     )
                                     Text(
-                                        "عیار میانگین: ${"%.2f".format(Locale.US, reserveEstimate.meanGrade)} ${reserveEstimate.unitLabel} • " +
+                                        "عیار: ${"%.2f".format(Locale.US, reserveEstimate.meanGrade)} ${reserveEstimate.unitLabel} • " +
                                             "ماده خالص: ${"%,.1f".format(Locale.US, reserveEstimate.containedMetalAmount)} ${reserveEstimate.containedMetalUnit}",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onPrimaryContainer
@@ -214,6 +217,8 @@ fun Viewer3DScreen(
             onSelectElement = { selectedElement = it },
             method = method,
             onSelectMethod = { method = it },
+            gridResolution = gridResolution,
+            onSelectGridResolution = { gridResolution = it },
             cutoffText = cutoffText,
             onCutoffChange = { cutoffText = it },
             sgText = sgText,

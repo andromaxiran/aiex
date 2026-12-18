@@ -34,11 +34,13 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ai.FaultAnalysisResult
 import com.example.ai.FaultAnalysisUiState
+import com.example.ai.FaultClassificationType
 import com.example.ai.FaultFieldClues
 import com.example.viewmodel.GeoViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -406,16 +408,44 @@ fun FaultIdentifierScreen(
                             }
                         }
                         is FaultAnalysisUiState.Success -> {
+                            var confirmedType by remember(state.result) { mutableStateOf(state.result.faultType) }
+                            var confirmedDipText by remember(state.result) {
+                                mutableStateOf(state.result.measuredDipDeg.roundToInt().toString())
+                            }
+                            var isFieldVerified by remember(state.result) { mutableStateOf(false) }
+
+                            val effectiveResult = remember(state.result, confirmedType, confirmedDipText, isFieldVerified) {
+                                val dipVal = confirmedDipText.replace(',', '.').toFloatOrNull()?.coerceIn(5f, 90f)
+                                    ?: state.result.measuredDipDeg
+                                val prefix = if (isFieldVerified) "[تأیید صحرایی کارشناس]" else "[پیشنهاد اولیه OpenCV — نیازمند تأیید صحرایی]"
+                                state.result.copy(
+                                    faultType = confirmedType,
+                                    faultNameFa = confirmedType.titleFa,
+                                    faultNameEn = confirmedType.titleEn,
+                                    tectonicRegimeFa = confirmedType.regimeFa,
+                                    measuredDipDeg = dipVal,
+                                    colorHex = confirmedType.colorHex,
+                                    structureKind = confirmedType.structureKind,
+                                    displacementSummary = "$prefix\n${state.result.displacementSummary}"
+                                )
+                            }
+
                             FaultAnalysisResultCard(
                                 result = state.result,
+                                confirmedType = confirmedType,
+                                onConfirmedTypeChange = { confirmedType = it },
+                                confirmedDipText = confirmedDipText,
+                                onConfirmedDipChange = { confirmedDipText = it },
+                                isFieldVerified = isFieldVerified,
+                                onFieldVerifiedChange = { isFieldVerified = it },
                                 mapSaveFeedback = mapSaveFeedback,
                                 onApplyToEditor = {
-                                    vm.applyIdentifiedFaultToEditor(state.result)
+                                    vm.applyIdentifiedFaultToEditor(effectiveResult)
                                     onOpenEditor()
                                 },
                                 onSaveToMap = {
                                     mapSaveFeedback = null
-                                    resultPendingMapDialog = state.result
+                                    resultPendingMapDialog = effectiveResult
                                 },
                                 onOpenMap = onOpenMap
                             )
@@ -455,9 +485,16 @@ fun FaultIdentifierScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun FaultAnalysisResultCard(
     result: FaultAnalysisResult,
+    confirmedType: FaultClassificationType,
+    onConfirmedTypeChange: (FaultClassificationType) -> Unit,
+    confirmedDipText: String,
+    onConfirmedDipChange: (String) -> Unit,
+    isFieldVerified: Boolean,
+    onFieldVerifiedChange: (Boolean) -> Unit,
     mapSaveFeedback: String?,
     onApplyToEditor: () -> Unit,
     onSaveToMap: () -> Unit,
@@ -466,12 +503,36 @@ private fun FaultAnalysisResultCard(
     Card(
         modifier = Modifier.fillMaxWidth().testTag("fault_result_card"),
         shape = RoundedCornerShape(18.dp),
-        border = BorderStroke(1.dp, Color(result.colorHex).copy(alpha = 0.75f))
+        border = BorderStroke(1.dp, Color(confirmedType.colorHex).copy(alpha = 0.75f))
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
+                modifier = Modifier.fillMaxWidth().testTag("fault_screening_disclaimer")
+            ) {
+                Row(
+                    modifier = Modifier.padding(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    Icon(
+                        Icons.Default.WarningAmber,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "غربالگری هندسی غیرقطعی: زاویه استخراج‌شده توسط OpenCV شیب ظاهری در صفحه عکس است؛ پیش از طراحی سازه، شیب واقعی و خش‌لغز (Slickenside) را در صحرا کنترل کنید.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer
+                    )
+                }
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -495,10 +556,36 @@ private fun FaultAnalysisResultCard(
                 )
                 AssistChip(
                     onClick = {},
-                    label = { Text("اطمینان ${result.confidencePercent}%") }
+                    label = { Text("امتیاز مدل ${result.confidencePercent}%") }
                 )
             }
 
+            if (result.visualEvidenceSummary.isNotBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            "شواهد هندسی استخراج‌شده از تصویر (Observed Evidence)",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = result.visualEvidenceSummary,
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+                }
+            }
+
+            Text(
+                "فرضیه پیشنهادی مدل (Model Hypothesis)",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary
+            )
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -527,25 +614,11 @@ private fun FaultAnalysisResultCard(
                     color = Color(result.colorHex).copy(alpha = 0.14f)
                 ) {
                     Text(
-                        text = "شیب ${result.measuredDipDeg.toInt()}°",
+                        text = "شیب ظاهری ${result.measuredDipDeg.toInt()}°",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
                         color = Color(result.colorHex),
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                    )
-                }
-            }
-
-            if (result.visualEvidenceSummary.isNotBlank()) {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = result.visualEvidenceSummary,
-                        style = MaterialTheme.typography.labelSmall,
-                        modifier = Modifier.padding(10.dp)
                     )
                 }
             }
@@ -610,6 +683,67 @@ private fun FaultAnalysisResultCard(
                             }
                         }
                     }
+                }
+            }
+
+            // Field confirmation & type override section
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "تأیید و انتخاب نوع گسل پس از بازدید صحرایی",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                if (isFieldVerified) "نتیجه با وضعیت تأیید صحرایی ثبت می‌شود"
+                                else "در صورت اصلاح نوع یا شیب گسل، وضعیت را تأیید کنید",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = isFieldVerified,
+                            onCheckedChange = onFieldVerifiedChange,
+                            modifier = Modifier.testTag("fault_confirm_toggle")
+                        )
+                    }
+
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        FaultClassificationType.entries.forEach { ft ->
+                            FilterChip(
+                                selected = confirmedType == ft,
+                                onClick = {
+                                    onConfirmedTypeChange(ft)
+                                    onFieldVerifiedChange(true)
+                                },
+                                label = { Text(ft.titleFa, style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = confirmedDipText,
+                        onValueChange = onConfirmedDipChange,
+                        label = { Text("شیب نهایی گسل (۵ تا ۹۰ درجه)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("fault_confirmed_dip_input")
+                    )
                 }
             }
 

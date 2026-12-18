@@ -93,6 +93,9 @@ fun HomeScreen(
         HomeMenuItem("menu_road_routing", "طراحی مسیر راهسازی", "مسیر بهینه روی DEM، هوش مصنوعی و KML", Icons.Default.Route, Color(0xFF0277BD)) {
             onNavigate(Routes.ROAD_ROUTING)
         },
+        HomeMenuItem("menu_mining_laws", "قوانین معدن", "اکتشاف، استخراج و فرآوری (با جستجو)", Icons.Default.Gavel, Color(0xFF4E342E)) {
+            onNavigate(Routes.MINING_LAWS)
+        },
         HomeMenuItem("menu_about", "درباره زمین‌لایه", "مشخصات نرم‌افزار و سازنده", Icons.Default.Info, Color(0xFF37474F)) {
             onNavigate(Routes.ABOUT)
         }

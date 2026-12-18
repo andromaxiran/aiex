@@ -21,7 +21,9 @@ import com.example.domain.calc.GeoCalculator
 fun CalculatorsScreen(onBack: () -> Unit) {
     var appLen by remember { mutableStateOf("40") }
     var layerDip by remember { mutableStateOf("30") }
-    var holeInc by remember { mutableStateOf("90") }
+    var layerDipDir by remember { mutableStateOf("90") }
+    var holeInc by remember { mutableStateOf("60") }
+    var holeAz by remember { mutableStateOf("270") }
 
     var trueDip by remember { mutableStateOf("45") }
     var strikeAz by remember { mutableStateOf("30") }
@@ -60,31 +62,100 @@ fun CalculatorsScreen(onBack: () -> Unit) {
             ) {
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("۱. محاسبه ضخامت واقعی لایه", fontWeight = FontWeight.Bold)
-                        OutlinedTextField(appLen, { appLen = it }, label = { Text("طول تقاطعی در گمانه/سطح (متر)") }, singleLine = true, keyboardOptions = decimalKeyboard, modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(layerDip, { layerDip = it }, label = { Text("شیب واقعی لایه (درجه)") }, singleLine = true, keyboardOptions = decimalKeyboard, modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(holeInc, { holeInc = it }, label = { Text("زاویه گمانه از افق (قائم=90)") }, singleLine = true, keyboardOptions = decimalKeyboard, modifier = Modifier.fillMaxWidth())
-                        val t = GeoCalculator.trueThicknessFromIntersection(
-                            appLen.toDoubleOrNull() ?: 0.0,
-                            layerDip.toDoubleOrNull() ?: 0.0,
-                            holeInc.toDoubleOrNull() ?: 90.0
+                        Text("۱. محاسبه ضخامت واقعی لایه (فرمول دقیق سه‌بعدی)", fontWeight = FontWeight.Bold)
+                        Text(
+                            "قرارداد زاویه‌ها: شیب لایه و گمانه از افق (۰ تا ۹۰°، گمانه قائم=۹۰°)؛ آزیموت‌ها ساعتگرد از شمال (۰ تا ۳۶۰°).",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Text("ضخامت واقعی (True Thickness): ${"%.2f".format(t)} متر", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                        OutlinedTextField(
+                            appLen,
+                            { appLen = it },
+                            label = { Text("طول تقاطعی در گمانه (متر)") },
+                            singleLine = true,
+                            keyboardOptions = decimalKeyboard,
+                            modifier = Modifier.fillMaxWidth().testTag("calc_apparent_len_input")
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            OutlinedTextField(
+                                layerDip,
+                                { layerDip = it },
+                                label = { Text("شیب لایه (۰..۹۰°)") },
+                                singleLine = true,
+                                keyboardOptions = decimalKeyboard,
+                                modifier = Modifier.weight(1f).testTag("calc_layer_dip_input")
+                            )
+                            OutlinedTextField(
+                                layerDipDir,
+                                { layerDipDir = it },
+                                label = { Text("جهت شیب لایه (°)") },
+                                singleLine = true,
+                                keyboardOptions = decimalKeyboard,
+                                modifier = Modifier.weight(1f).testTag("calc_layer_dip_dir_input")
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            OutlinedTextField(
+                                holeInc,
+                                { holeInc = it },
+                                label = { Text("شیب گمانه از افق (°)") },
+                                singleLine = true,
+                                keyboardOptions = decimalKeyboard,
+                                modifier = Modifier.weight(1f).testTag("calc_hole_plunge_input")
+                            )
+                            OutlinedTextField(
+                                holeAz,
+                                { holeAz = it },
+                                label = { Text("آزیموت گمانه (°)") },
+                                singleLine = true,
+                                keyboardOptions = decimalKeyboard,
+                                modifier = Modifier.weight(1f).testTag("calc_hole_az_input")
+                            )
+                        }
+                        val lenVal = appLen.replace(',', '.').toDoubleOrNull()
+                        val dipVal = layerDip.replace(',', '.').toDoubleOrNull()
+                        val dipDirVal = layerDipDir.replace(',', '.').toDoubleOrNull() ?: 90.0
+                        val plungeVal = holeInc.replace(',', '.').toDoubleOrNull()
+                        val azVal = holeAz.replace(',', '.').toDoubleOrNull() ?: 270.0
+                        val invalidRange = lenVal == null || lenVal < 0.0 ||
+                            dipVal == null || dipVal !in 0.0..90.0 ||
+                            plungeVal == null || plungeVal !in 0.0..90.0
+                        if (invalidRange) {
+                            Text(
+                                "هشدار: طول باید ≥ ۰ و شیب لایه/گمانه بین ۰ تا ۹۰ درجه باشد.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        } else {
+                            val t = GeoCalculator.trueThickness3D(
+                                apparentLength = lenVal!!,
+                                layerDipDeg = dipVal!!,
+                                layerDipDirectionDeg = dipDirVal,
+                                holePlungeDeg = plungeVal!!,
+                                holeAzimuthDeg = azVal
+                            )
+                            Text(
+                                "ضخامت واقعی (True Thickness): ${"%.2f".format(t)} متر",
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.testTag("calc_true_thickness_output")
+                            )
+                        }
                     }
                 }
 
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("۲. محاسبه شیب ظاهری و جهت شیب", fontWeight = FontWeight.Bold)
-                        OutlinedTextField(trueDip, { trueDip = it }, label = { Text("شیب واقعی (درجه)") }, singleLine = true, keyboardOptions = decimalKeyboard, modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(strikeAz, { strikeAz = it }, label = { Text("امتداد لایه Strike (درجه)") }, singleLine = true, keyboardOptions = decimalKeyboard, modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(sectionAz, { sectionAz = it }, label = { Text("آزیموت مقطع (درجه)") }, singleLine = true, keyboardOptions = decimalKeyboard, modifier = Modifier.fillMaxWidth())
+                        Text("۲. محاسبه شیب ظاهری و جهت شیب (Right-Hand Rule)", fontWeight = FontWeight.Bold)
+                        OutlinedTextField(trueDip, { trueDip = it }, label = { Text("شیب واقعی (۰..۹۰ درجه)") }, singleLine = true, keyboardOptions = decimalKeyboard, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(strikeAz, { strikeAz = it }, label = { Text("امتداد لایه Strike (۰..۳۶۰ درجه)") }, singleLine = true, keyboardOptions = decimalKeyboard, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(sectionAz, { sectionAz = it }, label = { Text("آزیموت مقطع (۰..۳۶۰ درجه)") }, singleLine = true, keyboardOptions = decimalKeyboard, modifier = Modifier.fillMaxWidth())
                         val appD = GeoCalculator.apparentDipDegrees(
-                            trueDip.toDoubleOrNull() ?: 0.0,
-                            strikeAz.toDoubleOrNull() ?: 0.0,
-                            sectionAz.toDoubleOrNull() ?: 0.0
+                            (trueDip.replace(',', '.').toDoubleOrNull() ?: 0.0).coerceIn(0.0, 90.0),
+                            strikeAz.replace(',', '.').toDoubleOrNull() ?: 0.0,
+                            sectionAz.replace(',', '.').toDoubleOrNull() ?: 0.0
                         )
-                        val dipDir = GeoCalculator.dipDirectionFromStrike(strikeAz.toDoubleOrNull() ?: 0.0)
+                        val dipDir = GeoCalculator.dipDirectionFromStrike(strikeAz.replace(',', '.').toDoubleOrNull() ?: 0.0)
                         Text("شیب ظاهری در مقطع: ${"%.2f".format(appD)}° | جهت شیب (Dip Dir): ${"%.1f".format(dipDir)}°", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                     }
                 }

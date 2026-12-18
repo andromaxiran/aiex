@@ -39,6 +39,7 @@ class NavigationUiTest {
             "menu_export",
             "menu_database",
             "menu_calculators",
+            "menu_mining_laws",
             "menu_about"
         )
         for (tag in tags) {
@@ -92,6 +93,10 @@ class NavigationUiTest {
         }
 
         rule.onNodeWithTag("rock_result_card").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithTag("rock_screening_disclaimer").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithTag("rock_confirm_toggle").performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("rock_confirmed_name_input").performScrollTo().assertIsDisplayed()
         rule.onNodeWithTag("rock_save_to_map").performScrollTo().performClick()
         rule.waitForIdle()
         rule.onNodeWithTag("rock_map_lat_input").performTextReplacement("29.9512")
@@ -149,6 +154,9 @@ class NavigationUiTest {
         }
 
         rule.onNodeWithTag("fault_result_card").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithTag("fault_screening_disclaimer").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithTag("fault_confirm_toggle").performScrollTo().performClick()
+        rule.waitForIdle()
         rule.onNodeWithTag("fault_save_to_map").performScrollTo().performClick()
         rule.waitForIdle()
         rule.onNodeWithTag("fault_map_lat_input").performTextReplacement("29.9540")
@@ -172,6 +180,22 @@ class NavigationUiTest {
         rule.onNodeWithTag("road_result_card").performScrollTo().assertIsDisplayed()
         rule.onNodeWithTag("road_elevation_profile_canvas").performScrollTo().assertIsDisplayed()
         rule.onNodeWithTag("road_save_only_button").performScrollTo().performClick()
+        rule.waitForIdle()
+    }
+
+    @Test
+    fun miningLawsScreen_filtersByCategoryAndSearchAndExpands() {
+        rule.onNodeWithTag("menu_mining_laws").performScrollTo().performClick()
+        rule.waitForIdle()
+
+        rule.onNodeWithTag("mining_laws_cat_processing").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("mining_laws_search_input").performTextInput("باطله")
+        rule.waitForIdle()
+
+        rule.onNodeWithTag("mining_law_card_processing_water_tailings").performScrollTo().assertIsDisplayed().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("back_button").performClick()
         rule.waitForIdle()
     }
 }

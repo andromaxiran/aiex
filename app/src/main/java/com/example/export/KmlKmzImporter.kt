@@ -14,7 +14,9 @@ import java.util.zip.ZipInputStream
 
 object KmlKmzImporter {
 
-    private const val MAX_KML_BYTES = 10 * 1024 * 1024 // 10 MB safety limit
+    private const val MAX_KML_BYTES = 10 * 1024 * 1024 // 10 MB per file limit
+    private const val MAX_TOTAL_UNCOMPRESSED_BYTES = 15 * 1024 * 1024 // 15 MB total KMZ cap
+    private const val MAX_ZIP_ENTRIES = 200
 
     fun readFeaturesFromUri(context: Context, uri: Uri, projectId: Long): List<FieldMapFeature> {
         val rawBytes = context.contentResolver.openInputStream(uri)?.use { input ->
@@ -42,16 +44,36 @@ object KmlKmzImporter {
             bytes[1] == 0x4B.toByte()    // 'K'
     }
 
+    private fun isSafeZipEntryName(name: String): Boolean {
+        if (name.isBlank() || name.startsWith("/") || name.startsWith("\\") || name.contains("\\")) {
+            return false
+        }
+        val segments = name.split('/')
+        return segments.none { it == ".." || it.contains(':') }
+    }
+
     private fun extractKmlFromKmz(kmzBytes: ByteArray): String {
         var firstKml: String? = null
+        var entryCount = 0
+        var totalUncompressedBytes = 0
         ZipInputStream(ByteArrayInputStream(kmzBytes)).use { zis ->
             while (true) {
                 val entry = zis.nextEntry ?: break
-                if (!entry.isDirectory && entry.name.lowercase().endsWith(".kml")) {
-                    val contentBytes = readBounded(zis, MAX_KML_BYTES)
+                entryCount++
+                if (entryCount > MAX_ZIP_ENTRIES) {
+                    error("تعداد فایل‌های داخل بسته KMZ بیش از حد مجاز است.")
+                }
+                val entryName = entry.name ?: ""
+                if (!isSafeZipEntryName(entryName)) {
+                    error("مسیر نامعتبر یا ناامن در بسته KMZ شناسایی شد: $entryName")
+                }
+                if (!entry.isDirectory && entryName.lowercase().endsWith(".kml")) {
+                    val remaining = (MAX_TOTAL_UNCOMPRESSED_BYTES - totalUncompressedBytes).coerceAtLeast(0)
+                    val contentBytes = readBounded(zis, minOf(MAX_KML_BYTES, remaining))
+                    totalUncompressedBytes += contentBytes.size
                     val text = contentBytes.toString(Charsets.UTF_8)
-                    if (entry.name.equals("doc.kml", ignoreCase = true) ||
-                        entry.name.lowercase().endsWith("/doc.kml")
+                    if (entryName.equals("doc.kml", ignoreCase = true) ||
+                        entryName.lowercase().endsWith("/doc.kml")
                     ) {
                         return text
                     }
@@ -71,7 +93,7 @@ object KmlKmzImporter {
             val read = input.read(buf)
             if (read <= 0) break
             total += read
-            if (total > maxBytes) error("حجم فایل بیش از حد مجاز (۱۰ مگابایت) است.")
+            if (total > maxBytes) error("حجم فایل بیش از حد مجاز است.")
             out.write(buf, 0, read)
         }
         return out.toByteArray()
@@ -79,6 +101,11 @@ object KmlKmzImporter {
 
     fun parseKmlString(kmlXml: String, projectId: Long): List<FieldMapFeature> {
         val cleanedXml = kmlXml.trimStart('\uFEFF', ' ', '\n', '\r', '\t')
+        if (cleanedXml.contains("<!DOCTYPE", ignoreCase = true) ||
+            cleanedXml.contains("<!ENTITY", ignoreCase = true)
+        ) {
+            error("تعریف‌های ناامن XML (DOCTYPE/ENTITY) در فایل KML مجاز نیستند.")
+        }
         val parser = Xml.newPullParser()
         parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, true)
         parser.setInput(StringReader(cleanedXml))

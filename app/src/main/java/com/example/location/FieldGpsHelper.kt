@@ -11,14 +11,40 @@ import android.os.Build
 import android.os.CancellationSignal
 import android.os.Looper
 import androidx.core.content.ContextCompat
+import java.util.Locale
 
 data class GpsFix(
     val lat: Double,
     val lon: Double,
     val altitudeM: Double? = null,
     val accuracyM: Float? = null,
-    val provider: String = ""
-)
+    val provider: String = "",
+    val timestampMillis: Long = System.currentTimeMillis(),
+    val isCached: Boolean = false
+) {
+    fun ageSeconds(nowMillis: Long = System.currentTimeMillis()): Long {
+        if (timestampMillis <= 0L) return 0L
+        return ((nowMillis - timestampMillis) / 1000L).coerceAtLeast(0L)
+    }
+
+    fun formatAgeFa(nowMillis: Long = System.currentTimeMillis()): String {
+        val sec = ageSeconds(nowMillis)
+        return when {
+            sec < 5L -> "هم‌اکنون"
+            sec < 60L -> "$sec ثانیه پیش"
+            sec < 3600L -> "${sec / 60L} دقیقه پیش"
+            else -> "${sec / 3600L} ساعت پیش"
+        }
+    }
+
+    fun formatStatusSummaryFa(nowMillis: Long = System.currentTimeMillis()): String {
+        val srcLabel = if (isCached) "آخرین موقعیت کش‌شده" else "GPS زنده"
+        val ageText = formatAgeFa(nowMillis)
+        val accText = accuracyM?.let { " • دقت ±${"%.0f".format(Locale.US, it)}m" } ?: ""
+        val staleWarning = if (isCached && ageSeconds(nowMillis) > 120L) " (هشدار: مختصات قدیمی!)" else ""
+        return "$srcLabel ($ageText)$accText$staleWarning"
+    }
+}
 
 object FieldGpsHelper {
 
@@ -66,7 +92,7 @@ object FieldGpsHelper {
         }.getOrNull()
 
         if (lastKnown != null) {
-            onResult(lastKnown.toFix(), null)
+            onResult(lastKnown.toFix(isCached = true), null)
         }
 
         if (provider == null) {
@@ -81,7 +107,7 @@ object FieldGpsHelper {
             runCatching {
                 lm.getCurrentLocation(provider, cancelSignal, ContextCompat.getMainExecutor(context)) { loc ->
                     if (loc != null) {
-                        onResult(loc.toFix(), null)
+                        onResult(loc.toFix(isCached = false), null)
                     } else if (lastKnown == null) {
                         onResult(null, "سیگنال GPS دریافت نشد؛ در فضای باز مجدد تلاش کنید یا مختصات را دستی وارد کنید.")
                     }
@@ -98,7 +124,7 @@ object FieldGpsHelper {
                     provider,
                     object : LocationListener {
                         override fun onLocationChanged(location: Location) {
-                            onResult(location.toFix(), null)
+                            onResult(location.toFix(isCached = false), null)
                         }
                         override fun onProviderEnabled(provider: String) = Unit
                         override fun onProviderDisabled(provider: String) = Unit
@@ -113,11 +139,16 @@ object FieldGpsHelper {
         }
     }
 
-    private fun Location.toFix(): GpsFix = GpsFix(
+    fun locationToFix(location: Location, isCached: Boolean = false): GpsFix =
+        location.toFix(isCached)
+
+    private fun Location.toFix(isCached: Boolean): GpsFix = GpsFix(
         lat = latitude,
         lon = longitude,
         altitudeM = if (hasAltitude()) altitude else null,
         accuracyM = if (hasAccuracy()) accuracy else null,
-        provider = provider ?: ""
+        provider = provider ?: "",
+        timestampMillis = time.takeIf { it > 0L } ?: System.currentTimeMillis(),
+        isCached = isCached
     )
 }

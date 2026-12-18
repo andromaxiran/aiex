@@ -5,17 +5,47 @@ import kotlin.math.*
 
 object GeoCalculator {
 
+    /**
+     * Quick apparent-to-true thickness conversion assuming borehole plunges [holeInclinationDeg] (0..90 deg from horizontal)
+     * in the section plane opposite to bedding dip direction (azimuth = dipDirection + 180 deg).
+     * For arbitrary 3D azimuths, use [trueThickness3D].
+     */
     fun trueThicknessFromIntersection(
         apparentLength: Double,
         layerDipDeg: Double,
         holeInclinationDeg: Double = 90.0
     ): Double {
-        val alpha = Math.toRadians(layerDipDeg)
-        return if (abs(holeInclinationDeg - 90.0) < 0.01) {
-            abs(apparentLength * cos(alpha))
-        } else {
-            abs(apparentLength * sin(Math.toRadians(layerDipDeg + holeInclinationDeg)))
-        }
+        return trueThickness3D(
+            apparentLength = apparentLength,
+            layerDipDeg = layerDipDeg,
+            layerDipDirectionDeg = 90.0,
+            holePlungeDeg = holeInclinationDeg,
+            holeAzimuthDeg = 270.0
+        )
+    }
+
+    /**
+     * Exact 3D vector calculation of true stratigraphic thickness:
+     * T = L * |cos(plunge) * sin(dip) * cos(holeAz - dipDir) - sin(plunge) * cos(dip)|
+     * Conventions:
+     * - [layerDipDeg] in 0..90 deg from horizontal
+     * - [layerDipDirectionDeg] azimuth in 0..360 deg (clockwise from North)
+     * - [holePlungeDeg] in 0..90 deg downward from horizontal (90 = vertical, 0 = horizontal)
+     * - [holeAzimuthDeg] drilling direction azimuth in 0..360 deg (clockwise from North)
+     */
+    fun trueThickness3D(
+        apparentLength: Double,
+        layerDipDeg: Double,
+        layerDipDirectionDeg: Double,
+        holePlungeDeg: Double,
+        holeAzimuthDeg: Double
+    ): Double {
+        if (apparentLength <= 0.0) return 0.0
+        val dip = Math.toRadians(layerDipDeg.coerceIn(0.0, 90.0))
+        val plunge = Math.toRadians(holePlungeDeg.coerceIn(0.0, 90.0))
+        val deltaAz = Math.toRadians(holeAzimuthDeg - layerDipDirectionDeg)
+        val dot = cos(plunge) * sin(dip) * cos(deltaAz) - sin(plunge) * cos(dip)
+        return abs(apparentLength * dot)
     }
 
     fun apparentDipDegrees(

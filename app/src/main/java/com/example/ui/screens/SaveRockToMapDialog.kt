@@ -20,6 +20,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.ai.RockAnalysisResult
+import com.example.domain.calc.GeoCoordinateConverter
 import com.example.location.FieldGpsHelper
 import java.util.Locale
 
@@ -54,15 +55,15 @@ fun SaveRockToMapDialog(
         gpsLoading = true
         gpsStatus = null
         FieldGpsHelper.fetchCurrentGpsFix(context) { fix, err ->
-            gpsLoading = false
             if (fix != null) {
+                if (!fix.isCached) gpsLoading = false
                 latText = String.format(Locale.US, "%.6f", fix.lat)
                 lonText = String.format(Locale.US, "%.6f", fix.lon)
                 fix.altitudeM?.let { altText = String.format(Locale.US, "%.1f", it) }
-                val accStr = fix.accuracyM?.let { " • دقت ±${"%.0f".format(it)} متر" } ?: ""
-                gpsStatus = "موقعیت GPS دریافت شد$accStr"
-            } else if (!err.isNullOrBlank()) {
-                gpsStatus = err
+                gpsStatus = fix.formatStatusSummaryFa()
+            } else {
+                gpsLoading = false
+                if (!err.isNullOrBlank()) gpsStatus = err
             }
         }
     }
@@ -161,6 +162,14 @@ fun SaveRockToMapDialog(
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         modifier = Modifier.weight(1f).testTag("rock_map_lon_input")
+                    )
+                }
+
+                if (coordsValid) {
+                    Text(
+                        text = GeoCoordinateConverter.latLonToUtm(parsedLat!!, parsedLon!!).formatCompact(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.secondary
                     )
                 }
 

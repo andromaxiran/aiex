@@ -37,6 +37,7 @@ object Routes {
     const val ROCK_ID = "rock_id"
     const val FAULT_ID = "fault_id"
     const val ROAD_ROUTING = "road_routing"
+    const val MINING_LAWS = "mining_laws"
     const val ABOUT = "about"
 }
 
@@ -156,6 +157,9 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
                             )
+                        }
+                        composable(Routes.MINING_LAWS) {
+                            MiningLawsScreen(onBack = { nav.popBackStack() })
                         }
                         composable(Routes.ABOUT) {
                             AboutScreen(onBack = { nav.popBackStack() })

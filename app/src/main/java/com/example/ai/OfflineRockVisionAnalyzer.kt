@@ -325,23 +325,31 @@ object OfflineRockVisionAnalyzer {
         }.sortedByDescending { it.score }
 
         val top = scored.first()
+        val hasFieldTests = fieldClues.acidReaction != FieldAcidClue.UNKNOWN ||
+            fieldClues.hardness != FieldHardnessClue.UNKNOWN ||
+            fieldClues.texture != FieldTextureClue.UNKNOWN
         val maxPossible = when {
             metrics != null && fieldClues.hasAnyClue() -> 110f
             metrics != null -> 62f
             else -> 80f
         }
+        val ceiling = if (hasFieldTests) 92 else 72
         fun toConfidence(rawScore: Float): Int =
-            ((rawScore / maxPossible) * 96f).roundToInt().coerceIn(28, 96)
+            ((rawScore / maxPossible) * 90f).roundToInt().coerceIn(25, ceiling)
 
         val topConfidence = toConfidence(top.score)
         val alternatives = scored.drop(1).take(3).map { cand ->
             RockCandidateSummary(
                 nameFa = cand.profile.nameFa,
                 category = cand.profile.categoryFa,
-                confidencePercent = min(topConfidence - 2, toConfidence(cand.score)).coerceIn(20, 92),
+                confidencePercent = min(topConfidence - 2, toConfidence(cand.score)).coerceIn(18, ceiling - 4),
                 reason = cand.reason
             )
         }
+
+        val summaryPrefix = metrics?.let {
+            "${it.toPersianSummary()} (شاخص تصویری غیرقطعی؛ نیازمند آزمون سختی/اسید)"
+        } ?: "غربالگری آفلاین بر پایه آزمایش‌ها و نشانه‌های صحرایی بدون نیاز به اینترنت"
 
         return RockAnalysisResult(
             rockNameFa = top.profile.nameFa,
@@ -354,8 +362,7 @@ object OfflineRockVisionAnalyzer {
             engineeringNotes = "${top.profile.fieldDiagnosticSigns}\n${top.profile.engineeringNotes}",
             fieldVerificationTips = "${top.profile.verificationTips} | واکنش با اسید: ${top.profile.acidLabel}",
             isOfflineResult = true,
-            visionMetricsSummary = metrics?.toPersianSummary()
-                ?: "تحلیل آفلاین بر پایه آزمایش‌ها و نشانه‌های صحرایی بدون نیاز به اینترنت",
+            visionMetricsSummary = summaryPrefix,
             alternatives = alternatives
         )
     }

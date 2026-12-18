@@ -17,6 +17,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.example.domain.calc.GeoCoordinateConverter
 import com.example.location.FieldGpsHelper
 import java.util.Locale
 
@@ -41,16 +42,16 @@ fun ClinoGpsLocationPanel(
         gpsLoading = true
         gpsStatus = null
         FieldGpsHelper.fetchCurrentGpsFix(context) { fix, err ->
-            gpsLoading = false
             if (fix != null) {
+                if (!fix.isCached) gpsLoading = false
                 onLatChange(String.format(Locale.US, "%.6f", fix.lat))
                 onLonChange(String.format(Locale.US, "%.6f", fix.lon))
                 fix.altitudeM?.let { onAltChange(String.format(Locale.US, "%.1f", it)) }
                 onAccuracyChange(fix.accuracyM)
-                val accText = fix.accuracyM?.let { " • دقت ±${"%.0f".format(it)} متر" } ?: ""
-                gpsStatus = "GPS لایه دریافت شد$accText"
-            } else if (!err.isNullOrBlank()) {
-                gpsStatus = err
+                gpsStatus = fix.formatStatusSummaryFa()
+            } else {
+                gpsLoading = false
+                if (!err.isNullOrBlank()) gpsStatus = err
             }
         }
     }
@@ -155,6 +156,14 @@ fun ClinoGpsLocationPanel(
             }
 
             if (coordsValid) {
+                val utm = remember(parsedLat, parsedLon) {
+                    GeoCoordinateConverter.latLonToUtm(parsedLat!!, parsedLon!!)
+                }
+                Text(
+                    text = utm.formatCompact(),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.secondary
+                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically

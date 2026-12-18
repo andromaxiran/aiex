@@ -20,6 +20,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.example.domain.calc.BlockGridResolution
 import com.example.domain.calc.OreReserveEstimate
 import com.example.domain.calc.ReserveEstimationMethod
 import com.example.domain.model.BoreholeData
@@ -34,6 +35,8 @@ fun OreReserveBottomSheet(
     onSelectElement: (String) -> Unit,
     method: ReserveEstimationMethod,
     onSelectMethod: (ReserveEstimationMethod) -> Unit,
+    gridResolution: BlockGridResolution,
+    onSelectGridResolution: (BlockGridResolution) -> Unit,
     cutoffText: String,
     onCutoffChange: (String) -> Unit,
     sgText: String,
@@ -71,7 +74,7 @@ fun OreReserveBottomSheet(
                 ) {
                     Icon(Icons.Default.Calculate, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                     Text(
-                        "تخمین ذخیره ماده معدنی (۳بعدی)",
+                        "برآورد اولیه ذخیره ماده معدنی (۳بعدی)",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
@@ -97,7 +100,7 @@ fun OreReserveBottomSheet(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            "برای محاسبه حجم، تناژ و ذخیره ماده معدنی، حداقل چند گمانه به همراه نمونه عیار در بخش «ثبت اطلاعات گمانه» وارد کنید.",
+                            "برای محاسبه حجم، تناژ و بازه عدم قطعیت ذخیره، حداقل چند گمانه به همراه نمونه عیار در بخش «ثبت اطلاعات گمانه» وارد کنید.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -110,20 +113,6 @@ fun OreReserveBottomSheet(
                     }
                 }
                 return@Column
-            }
-
-            if (boreholes.size < 2) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.6f),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        "تنها ${boreholes.size} گمانه ثبت شده است. برای تخمین چندضلعی/بلوکی دقیق‌تر بین گمانه‌ها، گمانه‌های تکمیلی اضافه کنید.",
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(10.dp)
-                    )
-                }
             }
 
             // Target Element Selector
@@ -145,7 +134,7 @@ fun OreReserveBottomSheet(
 
             // Estimation Method Selector
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("روش تخمین ذخیره", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                Text("روش درون‌یابی / تخمین", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                 Row(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -156,6 +145,24 @@ fun OreReserveBottomSheet(
                             onClick = { onSelectMethod(m) },
                             label = { Text(m.titleFa, style = MaterialTheme.typography.labelSmall) },
                             modifier = Modifier.testTag("reserve_method_${m.name}")
+                        )
+                    }
+                }
+            }
+
+            // Block Model Grid Resolution Selector
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("تفکیک‌پذیری شبکه بلوکی سه‌بعدی", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    BlockGridResolution.entries.forEach { res ->
+                        FilterChip(
+                            selected = res == gridResolution,
+                            onClick = { onSelectGridResolution(res) },
+                            label = { Text(res.titleFa, style = MaterialTheme.typography.labelSmall) },
+                            modifier = Modifier.testTag("reserve_grid_${res.name}")
                         )
                     }
                 }
@@ -207,7 +214,7 @@ fun OreReserveBottomSheet(
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                "${estimate.oreBlockCount} بلوک کانی‌دار بالای عیار حد",
+                                "${estimate.oreBlockCount} از ${estimate.totalGridBlocks} بلوک بالای عیار حد",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -220,7 +227,48 @@ fun OreReserveBottomSheet(
                     }
                 }
 
-                // KPI Cards
+                // QA/QC & Data Scarcity Warnings
+                if (estimate.qaWarnings.isNotEmpty()) {
+                    Card(
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
+                        ),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth().testTag("reserve_qa_warnings_card")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    Icons.Default.WarningAmber,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    "هشدارهای کیفیت داده و تراکم حفاری (${estimate.qaWarnings.size})",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                            }
+                            estimate.qaWarnings.forEach { warn ->
+                                Text(
+                                    "• $warn",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // KPI Cards + Uncertainty Range
                 Card(
                     modifier = Modifier.fillMaxWidth().testTag("reserve_summary_card"),
                     shape = RoundedCornerShape(16.dp),
@@ -230,21 +278,32 @@ fun OreReserveBottomSheet(
                         modifier = Modifier.padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        AssistChip(
-                            onClick = {},
-                            label = { Text(estimate.confidenceLabel) }
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.7f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = estimate.screeningStatusLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
 
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             ReserveKpiTile(
-                                title = "تناژ کل کانسنگ",
+                                title = "تناژ برآوردی کانسنگ",
                                 value = formatTonnage(estimate.oreTonnageTonnes),
+                                subValue = "بازه: ${formatTonnage(estimate.tonnageLowerBound)} تا ${formatTonnage(estimate.tonnageUpperBound)}",
                                 accent = Color(0xFF0D47A1),
                                 modifier = Modifier.weight(1f)
                             )
                             ReserveKpiTile(
-                                title = "عیار میانگین وزنی",
+                                title = "عیار برآوردی (±عدم قطعیت)",
                                 value = "${"%.3f".format(Locale.US, estimate.meanGrade)} ${estimate.unitLabel}",
+                                subValue = "بازه: ${"%.2f".format(Locale.US, estimate.gradeLowerBound)}..${"%.2f".format(Locale.US, estimate.gradeUpperBound)} (±${"%.0f".format(Locale.US, estimate.uncertaintyPercent)}%)",
                                 accent = Color(0xFFBF360C),
                                 modifier = Modifier.weight(1f)
                             )
@@ -252,14 +311,16 @@ fun OreReserveBottomSheet(
 
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             ReserveKpiTile(
-                                title = "ماده معدنی قابل استحصال",
+                                title = "ماده معدنی قابل محاسبه",
                                 value = "${"%,.1f".format(Locale.US, estimate.containedMetalAmount)} ${estimate.containedMetalUnit}",
+                                subValue = "بدون اعمال ضریب بازیابی کارخانه",
                                 accent = Color(0xFF1B5E20),
                                 modifier = Modifier.weight(1f)
                             )
                             ReserveKpiTile(
                                 title = "حجم کانسنگ",
                                 value = "${"%,.0f".format(Locale.US, estimate.oreVolumeCubicM)} m³",
+                                subValue = "نسبت باطله (W:O): ${"%.2f".format(Locale.US, estimate.strippingRatio)}",
                                 accent = Color(0xFF4A148C),
                                 modifier = Modifier.weight(1f)
                             )
@@ -268,20 +329,48 @@ fun OreReserveBottomSheet(
                         HorizontalDivider()
 
                         Text(
-                            "مساحت پهنه نفوذ: ${"%,.0f".format(Locale.US, estimate.influenceAreaSqM)} m²  •  " +
-                                "ضخامت میانگین کانی‌دار: ${"%.1f".format(Locale.US, estimate.avgOreThicknessM)} m",
-                            style = MaterialTheme.typography.bodySmall
+                            "فاصله و تراکم گمانه‌ها:",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold
                         )
                         Text(
-                            "بیشینه عیار: ${"%.3f".format(Locale.US, estimate.maxGrade)} ${estimate.unitLabel}  •  " +
-                                "نسبت باطله‌برداری (W:O): ${"%.2f".format(Locale.US, estimate.strippingRatio)}",
+                            "• کمینه فاصله گمانه‌ها: ${"%.1f".format(Locale.US, estimate.minBoreholeSpacingM)}m  |  " +
+                                "میانگین نزدیک‌ترین همسایه: ${"%.1f".format(Locale.US, estimate.avgNearestSpacingM)}m\n" +
+                                "• بیشینه گستره (Span): ${"%.1f".format(Locale.US, estimate.maxCollarSpanM)}m  |  " +
+                                "تراکم شبکه: ${"%.2f".format(Locale.US, estimate.boreholeDensityPerHa)} گمانه/هکتار",
                             style = MaterialTheme.typography.bodySmall
                         )
+
                         Text(
-                            estimate.notes,
+                            "فرضیات و روش تخمین:",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            estimate.assumptionsSummary,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+
+                        Text(
+                            "مساحت پهنه نفوذ: ${"%,.0f".format(Locale.US, estimate.influenceAreaSqM)} m² • " +
+                                "ضخامت میانگین کانی‌دار: ${"%.1f".format(Locale.US, estimate.avgOreThicknessM)} m • " +
+                                "بیشینه عیار: ${"%.3f".format(Locale.US, estimate.maxGrade)} ${estimate.unitLabel}",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = estimate.engineeringDisclaimer,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
                     }
                 }
 
@@ -328,7 +417,7 @@ fun OreReserveBottomSheet(
                         val report = buildReserveShareReport(estimate)
                         val intent = Intent(Intent.ACTION_SEND).apply {
                             type = "text/plain"
-                            putExtra(Intent.EXTRA_SUBJECT, "گزارش تخمین ذخیره ${estimate.elementName}")
+                            putExtra(Intent.EXTRA_SUBJECT, "گزارش برآورد اولیه ذخیره ${estimate.elementName}")
                             putExtra(Intent.EXTRA_TEXT, report)
                         }
                         runCatching {
@@ -339,7 +428,7 @@ fun OreReserveBottomSheet(
                 ) {
                     Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("اشتراک‌گذاری گزارش تخمین ذخیره")
+                    Text("اشتراک‌گذاری گزارش مهندسی ذخیره")
                 }
             }
             Spacer(Modifier.height(12.dp))
@@ -351,6 +440,7 @@ fun OreReserveBottomSheet(
 private fun ReserveKpiTile(
     title: String,
     value: String,
+    subValue: String,
     accent: Color,
     modifier: Modifier = Modifier
 ) {
@@ -362,6 +452,7 @@ private fun ReserveKpiTile(
     ) {
         Text(title, style = MaterialTheme.typography.labelSmall, color = accent)
         Text(value, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = accent)
+        Text(subValue, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -376,21 +467,26 @@ internal fun formatTonnage(tonnes: Double): String {
 }
 
 private fun buildReserveShareReport(est: OreReserveEstimate): String = buildString {
-    appendLine("گزارش تخمین ذخیره ماده معدنی (زمین‌لایه)")
+    appendLine("گزارش برآورد اولیه ذخیره ماده معدنی (زمین‌لایه)")
+    appendLine("وضعیت اعتبار: ${est.screeningStatusLabel}")
     appendLine("عنصر هدف: ${est.elementName}")
-    appendLine("روش تخمین: ${est.method.titleFa}")
+    appendLine("فرضیات و روش: ${est.assumptionsSummary}")
     appendLine("تعداد گمانه‌ها: ${est.boreholeCount} (دارای کانی‌سازی بالای حد: ${est.mineralizedBoreholeCount})")
-    appendLine("عیار حد: ${est.cutoffGrade} ${est.unitLabel} | چگالی سنگ: ${est.specificGravity} t/m³")
-    appendLine("مساحت پهنه نفوذ: ${"%,.0f".format(Locale.US, est.influenceAreaSqM)} m²")
-    appendLine("ضخامت میانگین کانی‌دار: ${"%.1f".format(Locale.US, est.avgOreThicknessM)} m")
+    appendLine("فاصله گمانه‌ها (کمینه / میانگین نزدیک‌ترین): ${"%.1f".format(Locale.US, est.minBoreholeSpacingM)}m / ${"%.1f".format(Locale.US, est.avgNearestSpacingM)}m | تراکم: ${"%.2f".format(Locale.US, est.boreholeDensityPerHa)} گمانه/هکتار")
+    appendLine("عیار حد: ${est.cutoffGrade} ${est.unitLabel} | چگالی: ${est.specificGravity} t/m³")
     appendLine("حجم کانسنگ: ${"%,.0f".format(Locale.US, est.oreVolumeCubicM)} m³")
-    appendLine("تناژ کل کانسنگ: ${formatTonnage(est.oreTonnageTonnes)}")
-    appendLine("عیار میانگین وزنی: ${"%.3f".format(Locale.US, est.meanGrade)} ${est.unitLabel}")
-    appendLine("ماده معدنی قابل استحصال: ${"%,.1f".format(Locale.US, est.containedMetalAmount)} ${est.containedMetalUnit}")
+    appendLine("تناژ برآوردی: ${formatTonnage(est.oreTonnageTonnes)} (بازه عدم قطعیت ±${"%.0f".format(Locale.US, est.uncertaintyPercent)}%: ${formatTonnage(est.tonnageLowerBound)} تا ${formatTonnage(est.tonnageUpperBound)})")
+    appendLine("عیار میانگین وزنی: ${"%.3f".format(Locale.US, est.meanGrade)} ${est.unitLabel} (بازه: ${"%.2f".format(Locale.US, est.gradeLowerBound)} تا ${"%.2f".format(Locale.US, est.gradeUpperBound)})")
+    appendLine("ماده معدنی قابل محاسبه: ${"%,.1f".format(Locale.US, est.containedMetalAmount)} ${est.containedMetalUnit}")
     appendLine("نسبت باطله‌برداری (W:O): ${"%.2f".format(Locale.US, est.strippingRatio)}")
-    appendLine("طبقه‌بندی: ${est.confidenceLabel}")
+    if (est.qaWarnings.isNotEmpty()) {
+        appendLine("هشدارهای QA/QC و کمبود داده:")
+        est.qaWarnings.forEach { appendLine("  - $it") }
+    }
     appendLine("---")
     est.boreholeIntercepts.forEach {
         appendLine("${it.boreholeCode}: ضخامت ${"%.1f".format(Locale.US, it.oreThicknessM)}m | عیار میانگین ${"%.2f".format(Locale.US, it.weightedMeanGrade)} ${est.unitLabel}")
     }
+    appendLine("---")
+    appendLine(est.engineeringDisclaimer)
 }

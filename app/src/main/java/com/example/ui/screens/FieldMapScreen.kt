@@ -64,10 +64,13 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.domain.calc.GeoCalculator
+import com.example.domain.calc.GeoCoordinateConverter
 import com.example.domain.model.FieldMapFeature
 import com.example.domain.model.LatLonPoint
 import com.example.domain.model.MapFeatureType
 import com.example.export.GeoExporter
+import com.example.location.FieldGpsHelper
+import com.example.location.GpsFix
 import com.example.viewmodel.GeoViewModel
 import org.json.JSONArray
 import org.json.JSONObject
@@ -226,6 +229,7 @@ fun FieldMapScreen(
     var statusMessage by remember { mutableStateOf<String?>(null) }
     var gpsLoading by remember { mutableStateOf(false) }
     var lastGpsPoint by remember { mutableStateOf<LatLonPoint?>(null) }
+    var lastGpsFix by remember { mutableStateOf<GpsFix?>(null) }
     var pendingStartTrackAfterPerm by remember { mutableStateOf(false) }
 
     var pendingSaveType by remember { mutableStateOf<MapFeatureType?>(null) }
@@ -419,6 +423,8 @@ fun FieldMapScreen(
         } else {
             val listener = object : LocationListener {
                 override fun onLocationChanged(location: Location) {
+                    val fix = FieldGpsHelper.locationToFix(location, isCached = false)
+                    lastGpsFix = fix
                     lastGpsPoint = LatLonPoint(location.latitude, location.longitude)
                     vm.appendTrackPoint(location.latitude, location.longitude)
                     if (mapReady) {
@@ -471,15 +477,20 @@ fun FieldMapScreen(
             lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)
                 ?: lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
         }.getOrNull()
-        if (lastLoc != null && mapReady) {
+        if (lastLoc != null) {
+            val cachedFix = FieldGpsHelper.locationToFix(lastLoc, isCached = true)
+            lastGpsFix = cachedFix
             lastGpsPoint = LatLonPoint(lastLoc.latitude, lastLoc.longitude)
-            if (isTracking && !isTrackPaused) {
-                vm.appendTrackPoint(lastLoc.latitude, lastLoc.longitude, minStepMeters = 0.0)
+            statusMessage = cachedFix.formatStatusSummaryFa()
+            if (mapReady) {
+                if (isTracking && !isTrackPaused) {
+                    vm.appendTrackPoint(lastLoc.latitude, lastLoc.longitude, minStepMeters = 0.0)
+                }
+                webViewRef?.evaluateJavascript(
+                    "setUserLocation(${lastLoc.latitude}, ${lastLoc.longitude}, ${lastLoc.accuracy}); panToPoint(${lastLoc.latitude}, ${lastLoc.longitude}, 16);",
+                    null
+                )
             }
-            webViewRef?.evaluateJavascript(
-                "setUserLocation(${lastLoc.latitude}, ${lastLoc.longitude}, ${lastLoc.accuracy}); panToPoint(${lastLoc.latitude}, ${lastLoc.longitude}, 16);",
-                null
-            )
         }
 
         val cancelSignal = CancellationSignal()
@@ -488,6 +499,8 @@ fun FieldMapScreen(
                 lm.getCurrentLocation(provider, cancelSignal, ContextCompat.getMainExecutor(ctx)) { loc ->
                     gpsLoading = false
                     if (loc != null) {
+                        val liveFix = FieldGpsHelper.locationToFix(loc, isCached = false)
+                        lastGpsFix = liveFix
                         lastGpsPoint = LatLonPoint(loc.latitude, loc.longitude)
                         if (isTracking && !isTrackPaused) {
                             vm.appendTrackPoint(loc.latitude, loc.longitude, minStepMeters = 0.0)
@@ -498,7 +511,7 @@ fun FieldMapScreen(
                                 null
                             )
                         }
-                        statusMessage = String.format(Locale.US, "موقعیت GPS: %.5f, %.5f", loc.latitude, loc.longitude)
+                        statusMessage = "${liveFix.formatStatusSummaryFa()} • ${String.format(Locale.US, "%.5f, %.5f", loc.latitude, loc.longitude)}"
                     } else if (lastLoc == null) {
                         statusMessage = "دریافت موقعیت GPS زمان‌بر شد؛ در فضای باز مجدد تلاش کنید."
                     }
@@ -776,11 +789,17 @@ fun FieldMapScreen(
                     contentColor = Color.White
                 ) {
                     Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                        val centerUtm = GeoCoordinateConverter.latLonToUtm(centerLat, centerLon)
                         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                             Text(
                                 text = String.format(Locale.US, "%.5f, %.5f", centerLat, centerLon),
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = centerUtm.formatCompact(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFF93C5FD)
                             )
                         }
                         Text(
@@ -788,6 +807,13 @@ fun FieldMapScreen(
                             style = MaterialTheme.typography.labelSmall,
                             color = Color.White.copy(alpha = 0.85f)
                         )
+                        lastGpsFix?.let { fix ->
+                            Text(
+                                text = fix.formatStatusSummaryFa(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (fix.isCached) Color(0xFFFDE047) else Color(0xFF86EFAC)
+                            )
+                        }
                     }
                 }
 
@@ -1217,11 +1243,18 @@ fun FieldMapScreen(
         )
     }
 
-    // Go To Coordinates Dialog
+    // Go To Coordinates Dialog (WGS84 Lat/Lon or UTM Easting/Northing/Zone)
     if (showCoordDialog) {
         val decimalKeyboard = remember { KeyboardOptions(keyboardType = KeyboardType.Decimal) }
+        val numberKeyboard = remember { KeyboardOptions(keyboardType = KeyboardType.Number) }
+        var useUtmMode by remember { mutableStateOf(false) }
         var latText by remember { mutableStateOf(String.format(Locale.US, "%.5f", centerLat)) }
         var lonText by remember { mutableStateOf(String.format(Locale.US, "%.5f", centerLon)) }
+        val initialUtm = remember(centerLat, centerLon) { GeoCoordinateConverter.latLonToUtm(centerLat, centerLon) }
+        var utmEastingText by remember { mutableStateOf(String.format(Locale.US, "%.0f", initialUtm.easting)) }
+        var utmNorthingText by remember { mutableStateOf(String.format(Locale.US, "%.0f", initialUtm.northing)) }
+        var utmZoneText by remember { mutableStateOf(initialUtm.zone.toString()) }
+        var utmIsNorth by remember { mutableStateOf(initialUtm.isNorth) }
         val presets = listOf(
             "مس سرچشمه" to (29.9465 to 55.8685),
             "تهران" to (35.6892 to 51.3890),
@@ -1231,25 +1264,74 @@ fun FieldMapScreen(
 
         AlertDialog(
             onDismissRequest = { showCoordDialog = false },
-            title = { Text("انتقال به مختصات جغرافیایی") },
+            title = { Text("انتقال به مختصات جغرافیایی / UTM") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = latText,
-                        onValueChange = { latText = it },
-                        label = { Text("عرض جغرافیایی (Latitude)") },
-                        singleLine = true,
-                        keyboardOptions = decimalKeyboard,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = lonText,
-                        onValueChange = { lonText = it },
-                        label = { Text("طول جغرافیایی (Longitude)") },
-                        singleLine = true,
-                        keyboardOptions = decimalKeyboard,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = !useUtmMode,
+                            onClick = { useUtmMode = false },
+                            label = { Text("Lat / Lon") }
+                        )
+                        FilterChip(
+                            selected = useUtmMode,
+                            onClick = { useUtmMode = true },
+                            label = { Text("UTM (E / N / Zone)") }
+                        )
+                    }
+                    if (!useUtmMode) {
+                        OutlinedTextField(
+                            value = latText,
+                            onValueChange = { latText = it },
+                            label = { Text("عرض جغرافیایی (Latitude)") },
+                            singleLine = true,
+                            keyboardOptions = decimalKeyboard,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = lonText,
+                            onValueChange = { lonText = it },
+                            label = { Text("طول جغرافیایی (Longitude)") },
+                            singleLine = true,
+                            keyboardOptions = decimalKeyboard,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    } else {
+                        OutlinedTextField(
+                            value = utmEastingText,
+                            onValueChange = { utmEastingText = it },
+                            label = { Text("Easting (متر)") },
+                            singleLine = true,
+                            keyboardOptions = decimalKeyboard,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = utmNorthingText,
+                            onValueChange = { utmNorthingText = it },
+                            label = { Text("Northing (متر)") },
+                            singleLine = true,
+                            keyboardOptions = decimalKeyboard,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedTextField(
+                                value = utmZoneText,
+                                onValueChange = { utmZoneText = it },
+                                label = { Text("Zone (۱-۶۰)") },
+                                singleLine = true,
+                                keyboardOptions = numberKeyboard,
+                                modifier = Modifier.weight(1f)
+                            )
+                            FilterChip(
+                                selected = utmIsNorth,
+                                onClick = { utmIsNorth = !utmIsNorth },
+                                label = { Text(if (utmIsNorth) "نیمکره N" else "نیمکره S") }
+                            )
+                        }
+                    }
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -1259,6 +1341,11 @@ fun FieldMapScreen(
                                 onClick = {
                                     latText = coords.first.toString()
                                     lonText = coords.second.toString()
+                                    val u = GeoCoordinateConverter.latLonToUtm(coords.first, coords.second)
+                                    utmEastingText = String.format(Locale.US, "%.0f", u.easting)
+                                    utmNorthingText = String.format(Locale.US, "%.0f", u.northing)
+                                    utmZoneText = u.zone.toString()
+                                    utmIsNorth = u.isNorth
                                 },
                                 label = { Text(label) }
                             )
@@ -1268,13 +1355,29 @@ fun FieldMapScreen(
             },
             confirmButton = {
                 Button(onClick = {
-                    val lat = latText.replace('٫', '.').replace(',', '.').trim().toDoubleOrNull()
-                    val lon = lonText.replace('٫', '.').replace(',', '.').trim().toDoubleOrNull()
-                    if (lat != null && lon != null && lat in -85.0..85.0 && lon in -180.0..180.0) {
-                        webViewRef?.evaluateJavascript("panToPoint($lat, $lon, 15);", null)
-                        showCoordDialog = false
+                    if (!useUtmMode) {
+                        val lat = latText.replace('٫', '.').replace(',', '.').trim().toDoubleOrNull()
+                        val lon = lonText.replace('٫', '.').replace(',', '.').trim().toDoubleOrNull()
+                        if (lat != null && lon != null && lat in -85.0..85.0 && lon in -180.0..180.0) {
+                            webViewRef?.evaluateJavascript("panToPoint($lat, $lon, 15);", null)
+                            showCoordDialog = false
+                        } else {
+                            statusMessage = "مختصات جغرافیایی وارد شده معتبر نیست."
+                        }
                     } else {
-                        statusMessage = "مختصات وارد شده معتبر نیست."
+                        val easting = utmEastingText.replace('٫', '.').replace(',', '.').trim().toDoubleOrNull()
+                        val northing = utmNorthingText.replace('٫', '.').replace(',', '.').trim().toDoubleOrNull()
+                        val zone = utmZoneText.trim().toIntOrNull()
+                        if (easting != null && northing != null && zone != null &&
+                            zone in 1..60 && easting in 100_000.0..900_000.0 && northing in 0.0..10_000_000.0
+                        ) {
+                            val pt = GeoCoordinateConverter.utmToLatLon(easting, northing, zone, utmIsNorth)
+                            webViewRef?.evaluateJavascript("panToPoint(${pt.lat}, ${pt.lon}, 15);", null)
+                            statusMessage = String.format(Locale.US, "UTM %d%s -> %.5f, %.5f", zone, if (utmIsNorth) "N" else "S", pt.lat, pt.lon)
+                            showCoordDialog = false
+                        } else {
+                            statusMessage = "مختصات UTM (Easting / Northing / Zone) معتبر نیست."
+                        }
                     }
                 }) { Text("برو به نقطه") }
             },

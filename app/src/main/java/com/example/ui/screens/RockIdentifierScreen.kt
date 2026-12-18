@@ -404,21 +404,41 @@ fun RockIdentifierScreen(
                             }
                         }
                         is RockAnalysisUiState.Success -> {
+                            var confirmedRockName by remember(state.result) { mutableStateOf(state.result.rockNameFa) }
+                            var isFieldVerified by remember(state.result) { mutableStateOf(false) }
+
+                            val effectiveResult = remember(state.result, confirmedRockName, isFieldVerified) {
+                                val cleanName = confirmedRockName.trim().ifBlank { state.result.rockNameFa }
+                                val verificationBadge = if (isFieldVerified) {
+                                    "[تأیید صحرایی/آزمایشگاهی کاربر]"
+                                } else {
+                                    "[پیشنهاد اولیه نرم‌افزار — نیازمند تأیید]"
+                                }
+                                state.result.copy(
+                                    rockNameFa = cleanName,
+                                    engineeringNotes = "$verificationBadge\n${state.result.engineeringNotes}"
+                                )
+                            }
+
                             RockAnalysisResultCard(
                                 result = state.result,
+                                confirmedName = confirmedRockName,
+                                onConfirmedNameChange = { confirmedRockName = it },
+                                isFieldVerified = isFieldVerified,
+                                onFieldVerifiedChange = { isFieldVerified = it },
                                 savedToCatalog = savedToCatalogBanner,
                                 mapSaveFeedback = mapSaveFeedback,
                                 onSaveToCatalog = {
-                                    vm.saveIdentifiedRockToCatalog(state.result)
+                                    vm.saveIdentifiedRockToCatalog(effectiveResult)
                                     savedToCatalogBanner = true
                                 },
                                 onApplyToEditor = {
-                                    vm.applyIdentifiedRockToEditor(state.result)
+                                    vm.applyIdentifiedRockToEditor(effectiveResult)
                                     onOpenEditor()
                                 },
                                 onSaveToMap = {
                                     mapSaveFeedback = null
-                                    resultPendingMapDialog = state.result
+                                    resultPendingMapDialog = effectiveResult
                                 },
                                 onOpenMap = onOpenMap
                             )
@@ -462,6 +482,10 @@ fun RockIdentifierScreen(
 @Composable
 private fun RockAnalysisResultCard(
     result: RockAnalysisResult,
+    confirmedName: String,
+    onConfirmedNameChange: (String) -> Unit,
+    isFieldVerified: Boolean,
+    onFieldVerifiedChange: (Boolean) -> Unit,
     savedToCatalog: Boolean,
     mapSaveFeedback: String?,
     onSaveToCatalog: () -> Unit,
@@ -478,6 +502,31 @@ private fun RockAnalysisResultCard(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            // Non-definitive screening disclaimer
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
+                modifier = Modifier.fillMaxWidth().testTag("rock_screening_disclaimer")
+            ) {
+                Row(
+                    modifier = Modifier.padding(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    Icon(
+                        Icons.Default.WarningAmber,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "غربالگری اولیه غیرقطعی: رنگ و بافت تصویر کانی‌شناسی را اثبات نمی‌کنند. برای ثبت مهندسی، تست سختی، اسید HCl یا آزمایشگاه را تأیید کنید.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer
+                    )
+                }
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -501,10 +550,38 @@ private fun RockAnalysisResultCard(
                 )
                 AssistChip(
                     onClick = {},
-                    label = { Text("تطابق ${result.confidencePercent}%") }
+                    label = { Text("امتیاز شباهت ${result.confidencePercent}%") }
                 )
             }
 
+            // Section 1: Observed Features (Image + Clues)
+            if (result.visionMetricsSummary.isNotBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            "شواهد دیده‌شده در تصویر (Observed Features)",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = result.visionMetricsSummary,
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+                }
+            }
+
+            // Section 2: Model Hypothesis / Top Candidate
+            Text(
+                "فرضیه اول مدل (Model Hypothesis)",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary
+            )
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -530,20 +607,6 @@ private fun RockAnalysisResultCard(
                 }
             }
 
-            if (result.visionMetricsSummary.isNotBlank()) {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = result.visionMetricsSummary,
-                        style = MaterialTheme.typography.labelSmall,
-                        modifier = Modifier.padding(10.dp)
-                    )
-                }
-            }
-
             if (result.textureAndGrain.isNotBlank()) {
                 Surface(
                     shape = RoundedCornerShape(10.dp),
@@ -551,7 +614,7 @@ private fun RockAnalysisResultCard(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.padding(10.dp)) {
-                        Text("بافت و دانه‌بندی", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                        Text("بافت و دانه‌بندی شاخص", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.height(2.dp))
                         Text(result.textureAndGrain, style = MaterialTheme.typography.bodySmall)
                     }
@@ -559,7 +622,7 @@ private fun RockAnalysisResultCard(
             }
 
             if (result.dominantMinerals.isNotEmpty()) {
-                Text("کانی‌های قابل مشاهده", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                Text("کانی‌های مورد انتظار در این رده", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -571,7 +634,7 @@ private fun RockAnalysisResultCard(
             }
 
             if (result.engineeringNotes.isNotBlank()) {
-                Text("ویژگی‌های زمین‌شناسی و مهندسی", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                Text("مشخصات مهندسی مرجع", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                 Text(result.engineeringNotes, style = MaterialTheme.typography.bodySmall)
             }
 
@@ -582,7 +645,7 @@ private fun RockAnalysisResultCard(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.padding(10.dp)) {
-                        Text("توصیه آزمایش صحرایی", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                        Text("آزمون‌های صحرایی لازم برای تأیید", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.height(2.dp))
                         Text(result.fieldVerificationTips, style = MaterialTheme.typography.bodySmall)
                     }
@@ -590,10 +653,14 @@ private fun RockAnalysisResultCard(
             }
 
             if (result.alternatives.isNotEmpty()) {
-                Text("احتمال‌های نزدیک دیگر:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                Text("نامزدهای محتمل دیگر (لمس برای انتخاب):", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     result.alternatives.forEach { alt ->
                         Surface(
+                            onClick = {
+                                onConfirmedNameChange(alt.nameFa)
+                                onFieldVerifiedChange(true)
+                            },
                             shape = RoundedCornerShape(8.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerLowest,
                             modifier = Modifier.fillMaxWidth()
@@ -624,6 +691,50 @@ private fun RockAnalysisResultCard(
                             }
                         }
                     }
+                }
+            }
+
+            // Field / Lab Confirmation Section
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "تأیید صحرایی / آزمایشگاهی کارشناس",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                if (isFieldVerified) "به‌عنوان تشخیص تأییدشده ذخیره می‌شود"
+                                else "در صورت اطمینان از آزمون صحرایی تیک بزنید یا نام سنگ را اصلاح کنید",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = isFieldVerified,
+                            onCheckedChange = onFieldVerifiedChange,
+                            modifier = Modifier.testTag("rock_confirm_toggle")
+                        )
+                    }
+                    OutlinedTextField(
+                        value = confirmedName,
+                        onValueChange = onConfirmedNameChange,
+                        label = { Text("نام نهایی سنگ جهت ثبت (قابل ویرایش)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("rock_confirmed_name_input")
+                    )
                 }
             }
 

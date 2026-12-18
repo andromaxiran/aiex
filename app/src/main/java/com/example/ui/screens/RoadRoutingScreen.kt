@@ -28,6 +28,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.domain.calc.GeoCoordinateConverter
 import com.example.domain.calc.RoadDesignConfig
 import com.example.domain.calc.RoadOptimizationMode
 import com.example.domain.model.FieldMapFeature
@@ -112,7 +113,7 @@ fun RoadRoutingScreen(
                     if (target == EndpointTarget.START_A) pt else startPoint,
                     if (target == EndpointTarget.END_B) pt else endPoint
                 )
-                statusBanner = "مختصات GPS روی نقطه ${if (target == EndpointTarget.START_A) "شروع A" else "مقصد B"} ثبت شد."
+                statusBanner = "نقطه ${if (target == EndpointTarget.START_A) "A" else "B"}: ${fix.formatStatusSummaryFa()}"
             } else if (!err.isNullOrBlank()) {
                 statusBanner = err
             }
@@ -617,6 +618,15 @@ private fun EndpointRowBlock(
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 modifier = Modifier.weight(1f).testTag(lonTag)
+            )
+        }
+        val pLat = latText.replace(',', '.').toDoubleOrNull()
+        val pLon = lonText.replace(',', '.').toDoubleOrNull()
+        if (pLat != null && pLon != null && pLat in -80.0..84.0 && pLon in -180.0..180.0) {
+            Text(
+                text = GeoCoordinateConverter.latLonToUtm(pLat, pLon).formatCompact(),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.secondary
             )
         }
     }
