@@ -78,10 +78,10 @@ fun HomeScreen(
         HomeMenuItem("menu_calculators", "ابزارهای محاسباتی", "ضخامت واقعی، شیب ظاهری، حجم", Icons.Default.Calculate, Color(0xFF00838F)) {
             onNavigate(Routes.CALCULATORS)
         },
-        HomeMenuItem("menu_clino", "Clino (شیب‌سنج و قطب‌نما)", "اندازه‌گیری شیب و امتداد با گوشی", Icons.Default.Explore, Color(0xFFD84315)) {
+        HomeMenuItem("menu_clino", "شیب‌سنج و قطب‌نما", "اندازه‌گیری شیب و امتداد با گوشی", Icons.Default.Explore, Color(0xFFD84315)) {
             onNavigate(Routes.CLINO)
         },
-        HomeMenuItem("menu_field_map", "نقشه ماهواره‌ای (AlpineQuest)", "رسم و ذخیره نقطه، خط و چندضلعی", Icons.Default.SatelliteAlt, Color(0xFF1B5E20)) {
+        HomeMenuItem("menu_field_map", "نقشه ماهواره‌ای و ترسیم", "نقطه، خط، چندضلعی و ثبت ترک", Icons.Default.SatelliteAlt, Color(0xFF1B5E20)) {
             onNavigate(Routes.FIELD_MAP)
         },
         HomeMenuItem("menu_about", "درباره زمین‌لایه", "مشخصات نرم‌افزار و سازنده", Icons.Default.Info, Color(0xFF37474F)) {

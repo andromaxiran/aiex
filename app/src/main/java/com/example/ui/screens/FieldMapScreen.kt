@@ -7,9 +7,13 @@ import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
+import android.view.ViewGroup
 import android.webkit.JavascriptInterface
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
@@ -31,6 +35,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -48,8 +53,6 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
-import androidx.core.location.LocationManagerCompat
-import androidx.core.os.CancellationSignal
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.domain.calc.GeoCalculator
 import com.example.domain.model.FieldMapFeature
@@ -364,26 +367,28 @@ fun FieldMapScreen(
 
         val cancelSignal = CancellationSignal()
         runCatching {
-            LocationManagerCompat.getCurrentLocation(
-                lm,
-                provider,
-                cancelSignal,
-                ContextCompat.getMainExecutor(ctx)
-            ) { loc ->
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                lm.getCurrentLocation(provider, cancelSignal, ContextCompat.getMainExecutor(ctx)) { loc ->
+                    gpsLoading = false
+                    if (loc != null) {
+                        lastGpsPoint = LatLonPoint(loc.latitude, loc.longitude)
+                        if (isTracking && !isTrackPaused) {
+                            vm.appendTrackPoint(loc.latitude, loc.longitude, minStepMeters = 0.0)
+                        }
+                        if (mapReady) {
+                            webViewRef?.evaluateJavascript(
+                                "setUserLocation(${loc.latitude}, ${loc.longitude}, ${loc.accuracy}); panToPoint(${loc.latitude}, ${loc.longitude}, 16);",
+                                null
+                            )
+                        }
+                        statusMessage = String.format(Locale.US, "موقعیت GPS: %.5f, %.5f", loc.latitude, loc.longitude)
+                    } else if (lastLoc == null) {
+                        statusMessage = "دریافت موقعیت GPS زمان‌بر شد؛ در فضای باز مجدد تلاش کنید."
+                    }
+                }
+            } else {
                 gpsLoading = false
-                if (loc != null) {
-                    lastGpsPoint = LatLonPoint(loc.latitude, loc.longitude)
-                    if (isTracking && !isTrackPaused) {
-                        vm.appendTrackPoint(loc.latitude, loc.longitude, minStepMeters = 0.0)
-                    }
-                    if (mapReady) {
-                        webViewRef?.evaluateJavascript(
-                            "setUserLocation(${loc.latitude}, ${loc.longitude}, ${loc.accuracy}); panToPoint(${loc.latitude}, ${loc.longitude}, 16);",
-                            null
-                        )
-                    }
-                    statusMessage = String.format(Locale.US, "موقعیت GPS: %.5f, %.5f", loc.latitude, loc.longitude)
-                } else if (lastLoc == null) {
+                if (lastLoc == null) {
                     statusMessage = "دریافت موقعیت GPS زمان‌بر شد؛ در فضای باز مجدد تلاش کنید."
                 }
             }
@@ -443,7 +448,7 @@ fun FieldMapScreen(
                                 }
                             }
                         ) {
-                            Icon(Icons.Default.FormatListBulleted, contentDescription = "فهرست عوارض نقشه")
+                            Icon(Icons.AutoMirrored.Filled.FormatListBulleted, contentDescription = "فهرست عوارض نقشه")
                         }
                     }
                 }
@@ -484,6 +489,10 @@ fun FieldMapScreen(
                     modifier = Modifier.fillMaxSize(),
                     factory = { ctx ->
                         WebView(ctx).apply {
+                            layoutParams = ViewGroup.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT
+                            )
                             @SuppressLint("SetJavaScriptEnabled")
                             settings.javaScriptEnabled = true
                             settings.domStorageEnabled = true
@@ -503,16 +512,24 @@ fun FieldMapScreen(
                                         currentZoom = zoom
                                     },
                                     onTileError = { mode ->
-                                        if (mode == "esri") {
-                                            baseMap = BaseMapStyle.SENTINEL
-                                            statusMessage = "سرور Esri در دسترس نبود؛ به نقشه ماهواره‌ای رایگان Sentinel-2 تغییر یافت."
-                                        } else {
-                                            statusMessage = "دریافت تصاویر لایه فعلی با مشکل مواجه شد؛ اتصال اینترنت یا لایه دیگر را امتحان کنید."
+                                        when (mode) {
+                                            "hybrid", "satellite", "esri" -> {
+                                                baseMap = BaseMapStyle.SENTINEL
+                                                statusMessage = "لایه ماهواره‌ای قبلی پاسخ نداد؛ به نقشه ماهواره‌ای رایگان Sentinel-2 تغییر یافت."
+                                            }
+                                            "sentinel" -> {
+                                                baseMap = BaseMapStyle.OSM
+                                                statusMessage = "تصاویر Sentinel-2 بارگذاری نشد؛ به نقشه معابر OSM تغییر یافت."
+                                            }
+                                            else -> {
+                                                statusMessage = "عدم دسترسی به اینترنت برای بارگذاری کاشی‌های نقشه (حالت شبکه آفلاین فعال است)."
+                                            }
                                         }
                                     }
                                 ),
                                 "AndroidBridge"
                             )
+                            webChromeClient = WebChromeClient()
                             webViewClient = object : WebViewClient() {
                                 override fun shouldInterceptRequest(
                                     view: WebView?,
@@ -529,7 +546,17 @@ fun FieldMapScreen(
                                             else -> "application/octet-stream"
                                         }
                                         return runCatching {
-                                            WebResourceResponse(mime, "UTF-8", ctx.assets.open(assetPath))
+                                            WebResourceResponse(
+                                                mime,
+                                                "UTF-8",
+                                                200,
+                                                "OK",
+                                                mapOf(
+                                                    "Access-Control-Allow-Origin" to "*",
+                                                    "Cache-Control" to "no-cache"
+                                                ),
+                                                ctx.assets.open(assetPath)
+                                            )
                                         }.getOrNull()
                                     }
                                     return super.shouldInterceptRequest(view, request)
@@ -537,6 +564,16 @@ fun FieldMapScreen(
 
                                 override fun onPageFinished(view: WebView?, url: String?) {
                                     mapReady = true
+                                }
+
+                                override fun onReceivedError(
+                                    view: WebView?,
+                                    request: WebResourceRequest?,
+                                    error: WebResourceError?
+                                ) {
+                                    if (request?.isForMainFrame == true) {
+                                        statusMessage = "خطا در بارگذاری صفحه نقشه: ${error?.description}"
+                                    }
                                 }
                             }
                             loadUrl("https://appassets.androidplatform.net/assets/leaflet/field_map.html")
