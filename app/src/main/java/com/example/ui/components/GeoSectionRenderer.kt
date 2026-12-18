@@ -287,7 +287,12 @@ object GeoSectionRenderer {
 
         val topY = 160f
         val chartH = height - 220f
-        val totalDepth = max(10f, borehole.totalDepthM)
+        val totalDepth = maxOf(
+            10f,
+            borehole.totalDepthM,
+            borehole.intervals.maxOfOrNull { it.toDepthM } ?: 0f,
+            borehole.samples.maxOfOrNull { it.toDepthM } ?: 0f
+        )
         val colX = 110f
         val colW = 120f
 

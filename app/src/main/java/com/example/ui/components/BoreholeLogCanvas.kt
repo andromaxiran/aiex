@@ -20,16 +20,25 @@ fun BoreholeLogCanvas(
     borehole: BoreholeData,
     modifier: Modifier = Modifier
 ) {
+    val effectiveDepth = maxOf(
+        10f,
+        borehole.totalDepthM,
+        borehole.intervals.maxOfOrNull { it.toDepthM } ?: 0f,
+        borehole.samples.maxOfOrNull { it.toDepthM } ?: 0f
+    )
+    val layerCount = max(borehole.intervals.size, borehole.samples.size)
+    val dynamicHeightDp = (300f + layerCount * 48f).coerceIn(320f, 2400f).dp
+
     Canvas(
         modifier = modifier
             .fillMaxWidth()
-            .height(340.dp)
+            .height(dynamicHeightDp)
             .background(Color.White)
     ) {
-        val totalDepth = max(10f, borehole.totalDepthM)
-        val topPad = 36f
+        val totalDepth = effectiveDepth
+        val topPad = 40f
         val bottomPad = 24f
-        val usableH = size.height - topPad - bottomPad
+        val usableH = (size.height - topPad - bottomPad).coerceAtLeast(100f)
         val colX = 95f
         val colW = 110f
 
@@ -39,26 +48,47 @@ fun BoreholeLogCanvas(
                 color = android.graphics.Color.BLACK
                 textSize = 24f
             }
+            val smallPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                color = android.graphics.Color.DKGRAY
+                textSize = 20f
+            }
             val borderPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
                 color = android.graphics.Color.DKGRAY
                 style = android.graphics.Paint.Style.STROKE
                 strokeWidth = 2f
             }
+            val gridPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                color = android.graphics.Color.parseColor("#ECEFF1")
+                style = android.graphics.Paint.Style.STROKE
+                strokeWidth = 1.5f
+            }
             nc.drawText("ستون لیتولوژی ${borehole.boreholeCode}", colX, 24f, textPaint)
             nc.drawText("نمودار عیار", colX + colW + 45f, 24f, textPaint)
 
-            val step = (totalDepth / 5f).coerceAtLeast(10f)
+            val targetTicks = (usableH / 85f).toInt().coerceIn(5, 25)
+            val rawStep = totalDepth / targetTicks
+            val step = when {
+                rawStep <= 1f -> 1f
+                rawStep <= 2f -> 2f
+                rawStep <= 5f -> 5f
+                rawStep <= 10f -> 10f
+                rawStep <= 20f -> 20f
+                rawStep <= 25f -> 25f
+                rawStep <= 50f -> 50f
+                else -> 100f
+            }
             var d = 0f
-            while (d <= totalDepth) {
+            while (d <= totalDepth + 0.01f) {
                 val y = topPad + (d / totalDepth) * usableH
-                nc.drawText("${d.toInt()}m", 16f, y + 6f, textPaint)
+                nc.drawText("${d.toInt()}m", 16f, y + 6f, smallPaint)
                 nc.drawLine(colX - 8f, y, colX, y, borderPaint)
+                nc.drawLine(colX + colW, y, size.width - 16f, y, gridPaint)
                 d += step
             }
 
             borehole.intervals.forEach { iv ->
                 val y1 = topPad + (iv.fromDepthM / totalDepth) * usableH
-                val y2 = topPad + (iv.toDepthM / totalDepth) * usableH
+                val y2 = (topPad + (iv.toDepthM / totalDepth) * usableH).coerceAtLeast(y1 + 2f)
                 val c = iv.colorHex.toInt()
                 val fill = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
                     style = android.graphics.Paint.Style.FILL
@@ -79,7 +109,7 @@ fun BoreholeLogCanvas(
             }
             borehole.samples.forEach { s ->
                 val y1 = topPad + (s.fromDepthM / totalDepth) * usableH
-                val y2 = topPad + (s.toDepthM / totalDepth) * usableH
+                val y2 = (topPad + (s.toDepthM / totalDepth) * usableH).coerceAtLeast(y1 + 4f)
                 val barW = (s.gradeValue / maxGrade) * chartMaxW
                 nc.drawRect(chartStartX, y1 + 2f, chartStartX + barW, y2 - 2f, barPaint)
                 nc.drawText("${s.gradeValue}", chartStartX + barW + 6f, (y1 + y2) / 2f + 6f, textPaint)

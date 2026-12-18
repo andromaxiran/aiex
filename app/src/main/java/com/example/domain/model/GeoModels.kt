@@ -132,7 +132,8 @@ data class FieldMapFeature(
     val colorHex: Long,
     val coordinates: List<LatLonPoint>,
     val notes: String = "",
-    val createdAtMillis: Long = System.currentTimeMillis()
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val photoPaths: List<String> = emptyList()
 )
 
 object GeoJsonCodec {
@@ -252,5 +253,24 @@ object GeoJsonCodec {
                 add(LatLonPoint(o.getDouble("lat"), o.getDouble("lon")))
             }
         }
+    }
+
+    fun encodeStringList(items: List<String>): String {
+        val arr = JSONArray()
+        items.forEach { arr.put(it) }
+        return arr.toString()
+    }
+
+    fun decodeStringList(raw: String): List<String> {
+        if (raw.isBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val v = arr.optString(i, "")
+                    if (v.isNotBlank()) add(v)
+                }
+            }
+        }.getOrDefault(emptyList())
     }
 }

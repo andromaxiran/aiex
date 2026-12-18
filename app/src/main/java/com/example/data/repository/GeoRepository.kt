@@ -192,7 +192,8 @@ class GeoRepository(private val db: GeoLayerDatabase) {
                     colorHex = e.colorHex,
                     coordinates = GeoJsonCodec.decodeLatLonPoints(e.coordinatesJson),
                     notes = e.notes,
-                    createdAtMillis = e.createdAtMillis
+                    createdAtMillis = e.createdAtMillis,
+                    photoPaths = GeoJsonCodec.decodeStringList(e.photosJson)
                 )
             }
         }
@@ -207,7 +208,8 @@ class GeoRepository(private val db: GeoLayerDatabase) {
                 colorHex = feature.colorHex,
                 coordinatesJson = GeoJsonCodec.encodeLatLonPoints(feature.coordinates),
                 notes = feature.notes,
-                createdAtMillis = feature.createdAtMillis
+                createdAtMillis = feature.createdAtMillis,
+                photosJson = GeoJsonCodec.encodeStringList(feature.photoPaths)
             )
         )
     }
@@ -222,7 +224,8 @@ class GeoRepository(private val db: GeoLayerDatabase) {
                 colorHex = feature.colorHex,
                 coordinatesJson = "",
                 notes = feature.notes,
-                createdAtMillis = feature.createdAtMillis
+                createdAtMillis = feature.createdAtMillis,
+                photosJson = "[]"
             )
         )
     }

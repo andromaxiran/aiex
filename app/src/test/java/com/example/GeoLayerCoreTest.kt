@@ -136,15 +136,37 @@ class GeoLayerCoreTest {
         val poly = after.first { it.type == MapFeatureType.POLYGON }
         assertTrue(GeoCalculator.geographicPolygonAreaSqMeters(poly.coordinates) > 10000.0)
 
-        val geoJson = GeoExporter.exportFieldMapGeoJson(context, project, after)
-        val kml = GeoExporter.exportFieldMapKml(context, project, after)
-        val kmz = GeoExporter.exportFieldMapKmz(context, project, after)
+        val tempPhoto = java.io.File(context.cacheDir, "test_outcrop.jpg").apply {
+            writeBytes(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xD9.toByte()))
+        }
+        val editedLine = line.copy(
+            name = "مسیر ویرایش‌شده",
+            notes = "رگه کوارتز با پیوست عکس",
+            photoPaths = listOf(tempPhoto.absolutePath)
+        )
+        repo.upsertMapFeature(editedLine)
+        val reloadedLine = repo.observeMapFeatures(pid).first().first { it.id == line.id }
+        assertEquals("مسیر ویرایش‌شده", reloadedLine.name)
+        assertEquals(listOf(tempPhoto.absolutePath), reloadedLine.photoPaths)
+
+        val afterEdited = repo.observeMapFeatures(pid).first()
+        val geoJson = GeoExporter.exportFieldMapGeoJson(context, project, afterEdited)
+        val kml = GeoExporter.exportFieldMapKml(context, project, afterEdited)
+        val kmz = GeoExporter.exportFieldMapKmz(context, project, listOf(reloadedLine), fileTag = reloadedLine.name)
         assertTrue(geoJson.exists() && geoJson.readText().contains("FeatureCollection") && geoJson.readText().contains("TRACK"))
         assertTrue(kml.exists() && kml.readText().contains("<kml") && kml.readText().contains("ترک پیمایش صحرایی"))
         assertTrue(kmz.exists() && kmz.length() > 0L)
 
+        java.util.zip.ZipFile(kmz).use { zip ->
+            assertNotNull(zip.getEntry("doc.kml"))
+            assertNotNull(zip.getEntry("files/${tempPhoto.name}"))
+            val docText = zip.getInputStream(zip.getEntry("doc.kml")).bufferedReader().readText()
+            assertTrue(docText.contains("files/${tempPhoto.name}"))
+        }
+
+        val allKmz = GeoExporter.exportFieldMapKmz(context, project, afterEdited)
         val importedFromKml = KmlKmzImporter.readFeaturesFromUri(context, Uri.fromFile(kml), pid)
-        val importedFromKmz = KmlKmzImporter.readFeaturesFromUri(context, Uri.fromFile(kmz), pid)
+        val importedFromKmz = KmlKmzImporter.readFeaturesFromUri(context, Uri.fromFile(allKmz), pid)
         assertEquals(4, importedFromKml.size)
         assertEquals(4, importedFromKmz.size)
         assertTrue(importedFromKmz.any { it.type == MapFeatureType.POINT && it.name == "رخنمون معدنی نمونه" })

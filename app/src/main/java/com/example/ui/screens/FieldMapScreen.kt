@@ -7,11 +7,15 @@ import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import android.net.Uri
+import android.os.Build
 import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
+import android.view.View
 import android.view.ViewGroup
 import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -20,6 +24,7 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -53,6 +58,10 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.domain.calc.GeoCalculator
 import com.example.domain.model.FieldMapFeature
@@ -62,6 +71,8 @@ import com.example.export.GeoExporter
 import com.example.viewmodel.GeoViewModel
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayInputStream
+import java.io.File
 import java.util.Locale
 
 private enum class BaseMapStyle(val key: String, val titleFa: String) {
@@ -82,6 +93,7 @@ private enum class MapDrawMode(val titleFa: String) {
 
 private class FieldMapJsBridge(
     private val onTap: (Double, Double) -> Unit,
+    private val onFeatureTap: (String) -> Unit,
     private val onCenter: (Double, Double, Int) -> Unit,
     private val onTileError: (String) -> Unit
 ) {
@@ -90,6 +102,11 @@ private class FieldMapJsBridge(
     @JavascriptInterface
     fun onMapTap(lat: Double, lon: Double) {
         mainHandler.post { onTap(lat, lon) }
+    }
+
+    @JavascriptInterface
+    fun onFeatureClick(featureId: String) {
+        mainHandler.post { onFeatureTap(featureId) }
     }
 
     @JavascriptInterface
@@ -204,6 +221,8 @@ fun FieldMapScreen(
     var hasAutoFocused by remember { mutableStateOf(false) }
 
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    var webViewReloadKey by remember { mutableIntStateOf(0) }
+    var useSoftwareLayer by remember { mutableStateOf(false) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
     var gpsLoading by remember { mutableStateOf(false) }
     var lastGpsPoint by remember { mutableStateOf<LatLonPoint?>(null) }
@@ -214,6 +233,27 @@ fun FieldMapScreen(
     var showFeaturesSheet by remember { mutableStateOf(false) }
     var showCoordDialog by remember { mutableStateOf(false) }
     var showExportDialog by remember { mutableStateOf(false) }
+    var exportTargetFeature by remember { mutableStateOf<FieldMapFeature?>(null) }
+    var selectedFeatureIdForPopup by remember { mutableStateOf<String?>(null) }
+    var editingFeature by remember { mutableStateOf<FieldMapFeature?>(null) }
+    var previewPhotoPath by remember { mutableStateOf<String?>(null) }
+    var pendingCameraPhotoUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingPhotoTargetFeatureId by remember { mutableStateOf<String?>(null) }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, webViewRef) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> runCatching { webViewRef?.onResume() }
+                Lifecycle.Event.ON_PAUSE -> runCatching { webViewRef?.onPause() }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
 
     val mapPalette = remember {
         listOf(
@@ -229,22 +269,24 @@ fun FieldMapScreen(
     val latestDrawMode by rememberUpdatedState(drawMode)
     val latestFeatures by rememberUpdatedState(features)
 
-    fun pushFeaturesToMap() {
+    fun evalMapJs(script: String) {
         val wv = webViewRef ?: return
         if (!mapReady) return
+        runCatching { wv.evaluateJavascript(script, null) }
+    }
+
+    fun pushFeaturesToMap() {
         val json = JSONObject.quote(featuresToJsJson(latestFeatures))
-        wv.evaluateJavascript("setFeaturesJson($json);", null)
+        evalMapJs("setFeaturesJson($json);")
     }
 
     fun pushDraftToMap(mode: MapDrawMode, color: Long, pts: List<LatLonPoint>) {
-        val wv = webViewRef ?: return
-        if (!mapReady) return
         val typeName = when (mode) {
             MapDrawMode.POLYGON -> "POLYGON"
             else -> "POLYLINE"
         }
         val json = JSONObject.quote(latLonListToJsJson(pts))
-        wv.evaluateJavascript("setDraftJson('$typeName', '${formatColorHexCss(color)}', $json);", null)
+        evalMapJs("setDraftJson('$typeName', '${formatColorHexCss(color)}', $json);")
     }
 
     fun handleMapPointInput(lat: Double, lon: Double) {
@@ -262,7 +304,10 @@ fun FieldMapScreen(
 
     LaunchedEffect(mapReady, baseMap) {
         if (mapReady) {
-            webViewRef?.evaluateJavascript("setBaseLayer('${baseMap.key}');", null)
+            evalMapJs("setBaseLayer('${baseMap.key}');")
+            if (webViewReloadKey > 0) {
+                evalMapJs("panToPoint($centerLat, $centerLon, $currentZoom);")
+            }
         }
     }
 
@@ -272,7 +317,7 @@ fun FieldMapScreen(
             if (!hasAutoFocused) {
                 val firstPt = features.firstOrNull()?.coordinates?.firstOrNull()
                 if (firstPt != null) {
-                    webViewRef?.evaluateJavascript("panToPoint(${firstPt.lat}, ${firstPt.lon}, 15);", null)
+                    evalMapJs("panToPoint(${firstPt.lat}, ${firstPt.lon}, 15);")
                 }
                 hasAutoFocused = true
             }
@@ -301,15 +346,56 @@ fun FieldMapScreen(
             vm.importKmlOrKmzUri(context, uri) { ok, msg, firstPt ->
                 statusMessage = msg
                 if (ok && firstPt != null && mapReady) {
-                    webViewRef?.evaluateJavascript("panToPoint(${firstPt.lat}, ${firstPt.lon}, 14);", null)
+                    evalMapJs("panToPoint(${firstPt.lat}, ${firstPt.lon}, 14);")
                     vm.consumePendingMapFocus()
                 }
             }
         }
     }
 
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        val fid = pendingPhotoTargetFeatureId
+        pendingPhotoTargetFeatureId = null
+        if (uri != null && fid != null) {
+            vm.attachPhotoToMapFeature(context, fid, uri) { _, msg ->
+                statusMessage = msg
+            }
+        }
+    }
+
+    val cameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { captured ->
+        val uri = pendingCameraPhotoUri
+        val fid = pendingPhotoTargetFeatureId
+        pendingCameraPhotoUri = null
+        pendingPhotoTargetFeatureId = null
+        if (captured && uri != null && fid != null) {
+            vm.attachPhotoToMapFeature(context, fid, uri) { _, msg ->
+                statusMessage = msg
+            }
+        }
+    }
+
+    fun launchCameraForFeature(featureId: String) {
+        runCatching {
+            val tmpFile = File(context.cacheDir, "cam_${System.currentTimeMillis()}.jpg")
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", tmpFile)
+            pendingPhotoTargetFeatureId = featureId
+            pendingCameraPhotoUri = uri
+            cameraLauncher.launch(uri)
+        }.onFailure {
+            pendingPhotoTargetFeatureId = null
+            pendingCameraPhotoUri = null
+            statusMessage = "دوربین در این دستگاه در دسترس نیست."
+        }
+    }
+
     LaunchedEffect(mapReady, drawMode, selectedColor, draftPoints) {
         if (mapReady) {
+            evalMapJs("setDrawMode('${drawMode.name}');")
             pushDraftToMap(drawMode, selectedColor, draftPoints)
         }
     }
@@ -469,7 +555,10 @@ fun FieldMapScreen(
                         Icon(Icons.Default.Search, contentDescription = "رفتن به مختصات")
                     }
                     IconButton(
-                        onClick = { showExportDialog = true },
+                        onClick = {
+                            exportTargetFeature = null
+                            showExportDialog = true
+                        },
                         modifier = Modifier.testTag("map_export_button")
                     ) {
                         Icon(Icons.Default.Share, contentDescription = "خروجی و اشتراک‌گذاری")
@@ -522,106 +611,160 @@ fun FieldMapScreen(
                     .weight(1f)
                     .fillMaxWidth()
             ) {
-                AndroidView(
-                    modifier = Modifier.fillMaxSize(),
-                    factory = { ctx ->
-                        WebView(ctx).apply {
-                            layoutParams = ViewGroup.LayoutParams(
-                                ViewGroup.LayoutParams.MATCH_PARENT,
-                                ViewGroup.LayoutParams.MATCH_PARENT
-                            )
-                            @SuppressLint("SetJavaScriptEnabled")
-                            settings.javaScriptEnabled = true
-                            settings.domStorageEnabled = true
-                            settings.loadsImagesAutomatically = true
-                            settings.blockNetworkImage = false
-                            settings.cacheMode = WebSettings.LOAD_DEFAULT
-                            settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                            settings.userAgentString =
-                                "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
+                key(webViewReloadKey) {
+                    AndroidView(
+                        modifier = Modifier.fillMaxSize(),
+                        factory = { ctx ->
+                            WebView(ctx).apply {
+                                layoutParams = ViewGroup.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT
+                                )
+                                if (useSoftwareLayer) {
+                                    setLayerType(View.LAYER_TYPE_SOFTWARE, null)
+                                }
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                    setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true)
+                                }
+                                @SuppressLint("SetJavaScriptEnabled")
+                                settings.javaScriptEnabled = true
+                                settings.domStorageEnabled = true
+                                settings.loadsImagesAutomatically = true
+                                settings.blockNetworkImage = false
+                                settings.setSupportZoom(false)
+                                settings.builtInZoomControls = false
+                                settings.displayZoomControls = false
+                                settings.cacheMode = WebSettings.LOAD_DEFAULT
+                                settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                                settings.userAgentString =
+                                    "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
 
-                            addJavascriptInterface(
-                                FieldMapJsBridge(
-                                    onTap = { lat, lon -> handleMapPointInput(lat, lon) },
-                                    onCenter = { lat, lon, zoom ->
-                                        centerLat = lat
-                                        centerLon = lon
-                                        currentZoom = zoom
-                                    },
-                                    onTileError = { mode ->
-                                        when (mode) {
-                                            "hybrid", "satellite", "esri" -> {
-                                                baseMap = BaseMapStyle.SENTINEL
-                                                statusMessage = "لایه ماهواره‌ای قبلی پاسخ نداد؛ به نقشه ماهواره‌ای رایگان Sentinel-2 تغییر یافت."
-                                            }
-                                            "sentinel" -> {
-                                                baseMap = BaseMapStyle.OSM
-                                                statusMessage = "تصاویر Sentinel-2 بارگذاری نشد؛ به نقشه معابر OSM تغییر یافت."
-                                            }
-                                            else -> {
-                                                statusMessage = "عدم دسترسی به اینترنت برای بارگذاری کاشی‌های نقشه (حالت شبکه آفلاین فعال است)."
+                                addJavascriptInterface(
+                                    FieldMapJsBridge(
+                                        onTap = { lat, lon -> handleMapPointInput(lat, lon) },
+                                        onFeatureTap = { fid -> selectedFeatureIdForPopup = fid },
+                                        onCenter = { lat, lon, zoom ->
+                                            centerLat = lat
+                                            centerLon = lon
+                                            currentZoom = zoom
+                                        },
+                                        onTileError = { mode ->
+                                            when (mode) {
+                                                "hybrid", "satellite", "esri" -> {
+                                                    baseMap = BaseMapStyle.SENTINEL
+                                                    statusMessage = "لایه ماهواره‌ای قبلی پاسخ نداد؛ به نقشه ماهواره‌ای رایگان Sentinel-2 تغییر یافت."
+                                                }
+                                                "sentinel" -> {
+                                                    baseMap = BaseMapStyle.OSM
+                                                    statusMessage = "تصاویر Sentinel-2 بارگذاری نشد؛ به نقشه معابر OSM تغییر یافت."
+                                                }
+                                                else -> {
+                                                    statusMessage = "عدم دسترسی به اینترنت برای بارگذاری کاشی‌های نقشه (حالت شبکه آفلاین فعال است)."
+                                                }
                                             }
                                         }
-                                    }
-                                ),
-                                "AndroidBridge"
-                            )
-                            webChromeClient = WebChromeClient()
-                            webViewClient = object : WebViewClient() {
-                                override fun shouldInterceptRequest(
-                                    view: WebView?,
-                                    request: WebResourceRequest?
-                                ): WebResourceResponse? {
-                                    val url = request?.url ?: return null
-                                    if (url.host == "appassets.androidplatform.net") {
-                                        val assetPath = url.path?.removePrefix("/assets/")?.removePrefix("/") ?: return null
-                                        val mime = when {
-                                            assetPath.endsWith(".html") -> "text/html"
-                                            assetPath.endsWith(".js") -> "application/javascript"
-                                            assetPath.endsWith(".css") -> "text/css"
-                                            assetPath.endsWith(".png") -> "image/png"
-                                            else -> "application/octet-stream"
+                                    ),
+                                    "AndroidBridge"
+                                )
+                                webChromeClient = WebChromeClient()
+                                webViewClient = object : WebViewClient() {
+                                    override fun shouldInterceptRequest(
+                                        view: WebView?,
+                                        request: WebResourceRequest?
+                                    ): WebResourceResponse? {
+                                        val url = request?.url ?: return null
+                                        if (url.host == "appassets.androidplatform.net") {
+                                            val rawPath = url.path.orEmpty()
+                                            if (rawPath.endsWith("favicon.ico")) {
+                                                return WebResourceResponse(
+                                                    "image/x-icon",
+                                                    "UTF-8",
+                                                    204,
+                                                    "No Content",
+                                                    emptyMap(),
+                                                    ByteArrayInputStream(ByteArray(0))
+                                                )
+                                            }
+                                            val assetPath = rawPath.removePrefix("/assets/").removePrefix("/")
+                                            if (assetPath.isBlank()) return null
+                                            val mime = when {
+                                                assetPath.endsWith(".html") -> "text/html"
+                                                assetPath.endsWith(".js") -> "application/javascript"
+                                                assetPath.endsWith(".css") -> "text/css"
+                                                assetPath.endsWith(".png") -> "image/png"
+                                                else -> "application/octet-stream"
+                                            }
+                                            return runCatching {
+                                                WebResourceResponse(
+                                                    mime,
+                                                    "UTF-8",
+                                                    200,
+                                                    "OK",
+                                                    mapOf(
+                                                        "Access-Control-Allow-Origin" to "*",
+                                                        "Cache-Control" to "no-cache"
+                                                    ),
+                                                    ctx.assets.open(assetPath)
+                                                )
+                                            }.getOrNull()
                                         }
-                                        return runCatching {
-                                            WebResourceResponse(
-                                                mime,
-                                                "UTF-8",
-                                                200,
-                                                "OK",
-                                                mapOf(
-                                                    "Access-Control-Allow-Origin" to "*",
-                                                    "Cache-Control" to "no-cache"
-                                                ),
-                                                ctx.assets.open(assetPath)
-                                            )
-                                        }.getOrNull()
+                                        return super.shouldInterceptRequest(view, request)
                                     }
-                                    return super.shouldInterceptRequest(view, request)
-                                }
 
-                                override fun onPageFinished(view: WebView?, url: String?) {
-                                    mapReady = true
-                                }
+                                    override fun onPageFinished(view: WebView?, url: String?) {
+                                        mapReady = true
+                                    }
 
-                                override fun onReceivedError(
-                                    view: WebView?,
-                                    request: WebResourceRequest?,
-                                    error: WebResourceError?
-                                ) {
-                                    if (request?.isForMainFrame == true) {
-                                        statusMessage = "خطا در بارگذاری صفحه نقشه: ${error?.description}"
+                                    override fun onReceivedError(
+                                        view: WebView?,
+                                        request: WebResourceRequest?,
+                                        error: WebResourceError?
+                                    ) {
+                                        if (request?.isForMainFrame == true) {
+                                            statusMessage = "خطا در بارگذاری صفحه نقشه: ${error?.description}"
+                                        }
+                                    }
+
+                                    override fun onRenderProcessGone(
+                                        view: WebView?,
+                                        detail: RenderProcessGoneDetail?
+                                    ): Boolean {
+                                        if (view === webViewRef) {
+                                            webViewRef = null
+                                        }
+                                        mapReady = false
+                                        runCatching {
+                                            view?.stopLoading()
+                                            view?.removeJavascriptInterface("AndroidBridge")
+                                            (view?.parent as? ViewGroup)?.removeView(view)
+                                            view?.destroy()
+                                        }
+                                        useSoftwareLayer = true
+                                        webViewReloadKey += 1
+                                        statusMessage = "نمایشگر نقشه به‌صورت خودکار بازیابی شد."
+                                        return true
                                     }
                                 }
+                                loadUrl("https://appassets.androidplatform.net/assets/leaflet/field_map.html")
+                                webViewRef = this
                             }
-                            loadUrl("https://appassets.androidplatform.net/assets/leaflet/field_map.html")
-                            webViewRef = this
+                        },
+                        onRelease = { wv ->
+                            if (webViewRef === wv) {
+                                webViewRef = null
+                            }
+                            mapReady = false
+                            runCatching {
+                                wv.stopLoading()
+                                wv.loadUrl("about:blank")
+                                wv.clearHistory()
+                                wv.removeJavascriptInterface("AndroidBridge")
+                                (wv.parent as? ViewGroup)?.removeView(wv)
+                                wv.destroy()
+                            }
                         }
-                    },
-                    onRelease = { wv ->
-                        wv.removeJavascriptInterface("AndroidBridge")
-                        wv.destroy()
-                    }
-                )
+                    )
+                }
 
                 // Top-start coordinate & zoom HUD
                 Surface(
@@ -1141,54 +1284,63 @@ fun FieldMapScreen(
         )
     }
 
-    // Export GeoJSON / KML Dialog
+    // Export GeoJSON / KML / KMZ Dialog (supports single selected feature or all map features)
     if (showExportDialog) {
+        val targetList = exportTargetFeature?.let { listOf(it) } ?: features
+        val fileTag = exportTargetFeature?.name
+        val dialogTitle = exportTargetFeature?.let { "خروجی عارضه «${it.name}»" } ?: "خروجی نقشه میدانی"
         AlertDialog(
-            onDismissRequest = { showExportDialog = false },
-            title = { Text("خروجی نقشه میدانی") },
+            onDismissRequest = {
+                showExportDialog = false
+                exportTargetFeature = null
+            },
+            title = { Text(dialogTitle) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        "عوارض ثبت‌شده (نقاط، خطوط، چندضلعی‌ها و ترک‌ها) با فرمت استاندارد در نرم‌افزارهای GIS و Google Earth قابل استفاده هستند.",
+                        "عوارض ثبت‌شده با فرمت استاندارد (و همراه با تصاویر پیوست در فایل KMZ) در نرم‌افزارهای GIS و Google Earth قابل استفاده هستند.",
                         style = MaterialTheme.typography.bodySmall
                     )
                     Button(
                         onClick = {
                             val proj = project ?: return@Button
-                            val file = GeoExporter.exportFieldMapKmz(context, proj, features)
+                            val file = GeoExporter.exportFieldMapKmz(context, proj, targetList, fileTag = fileTag)
                             GeoExporter.shareFile(context, file, "application/vnd.google-earth.kmz")
                             showExportDialog = false
+                            exportTargetFeature = null
                         },
-                        enabled = features.isNotEmpty() && project != null,
-                        modifier = Modifier.fillMaxWidth()
+                        enabled = targetList.isNotEmpty() && project != null,
+                        modifier = Modifier.fillMaxWidth().testTag("export_kmz_button")
                     ) {
                         Icon(Icons.Default.FolderZip, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
-                        Text("خروجی KMZ (فشرده)")
+                        Text("خروجی و اشتراک‌گذاری KMZ (فشرده)")
                     }
                     FilledTonalButton(
                         onClick = {
                             val proj = project ?: return@FilledTonalButton
-                            val file = GeoExporter.exportFieldMapKml(context, proj, features)
+                            val file = GeoExporter.exportFieldMapKml(context, proj, targetList, fileTag = fileTag)
                             GeoExporter.shareFile(context, file, "application/vnd.google-earth.kml+xml")
                             showExportDialog = false
+                            exportTargetFeature = null
                         },
-                        enabled = features.isNotEmpty() && project != null,
-                        modifier = Modifier.fillMaxWidth()
+                        enabled = targetList.isNotEmpty() && project != null,
+                        modifier = Modifier.fillMaxWidth().testTag("export_kml_button")
                     ) {
                         Icon(Icons.Default.Public, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
-                        Text("خروجی KML (استاندارد)")
+                        Text("خروجی و اشتراک‌گذاری KML (استاندارد)")
                     }
                     OutlinedButton(
                         onClick = {
                             val proj = project ?: return@OutlinedButton
-                            val file = GeoExporter.exportFieldMapGeoJson(context, proj, features)
+                            val file = GeoExporter.exportFieldMapGeoJson(context, proj, targetList, fileTag = fileTag)
                             GeoExporter.shareFile(context, file, "application/geo+json")
                             showExportDialog = false
+                            exportTargetFeature = null
                         },
-                        enabled = features.isNotEmpty() && project != null,
-                        modifier = Modifier.fillMaxWidth()
+                        enabled = targetList.isNotEmpty() && project != null,
+                        modifier = Modifier.fillMaxWidth().testTag("export_geojson_button")
                     ) {
                         Icon(Icons.Default.DataObject, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
@@ -1197,8 +1349,79 @@ fun FieldMapScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showExportDialog = false }) { Text("بستن") }
+                TextButton(onClick = {
+                    showExportDialog = false
+                    exportTargetFeature = null
+                }) { Text("بستن") }
             }
+        )
+    }
+
+    // Tapped Feature Detail Popup (Edit, Camera/Gallery Photos, Export & Share KMZ/KML)
+    selectedFeatureIdForPopup?.let { selectedId ->
+        val feature = features.firstOrNull { it.id == selectedId }
+        if (feature != null) {
+            FeatureDetailPopupDialog(
+                feature = feature,
+                onDismiss = { selectedFeatureIdForPopup = null },
+                onFocusOnMap = {
+                    feature.coordinates.firstOrNull()?.let { first ->
+                        evalMapJs("panToPoint(${first.lat}, ${first.lon}, 16);")
+                    }
+                    selectedFeatureIdForPopup = null
+                },
+                onEditClick = {
+                    editingFeature = feature
+                },
+                onExportShareClick = {
+                    exportTargetFeature = feature
+                    showExportDialog = true
+                },
+                onAddFromCamera = {
+                    launchCameraForFeature(feature.id)
+                },
+                onAddFromGallery = {
+                    pendingPhotoTargetFeatureId = feature.id
+                    photoPickerLauncher.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                    )
+                },
+                onRemovePhoto = { path ->
+                    vm.removePhotoFromMapFeature(feature.id, path)
+                },
+                onPreviewPhoto = { path ->
+                    previewPhotoPath = path
+                },
+                onDeleteFeature = {
+                    vm.deleteMapFeature(feature)
+                    selectedFeatureIdForPopup = null
+                    statusMessage = "عارضه «${feature.name}» حذف شد."
+                }
+            )
+        } else {
+            selectedFeatureIdForPopup = null
+        }
+    }
+
+    // Edit Feature Dialog
+    editingFeature?.let { feature ->
+        FeatureEditDialog(
+            feature = feature,
+            palette = mapPalette,
+            onDismiss = { editingFeature = null },
+            onSave = { updated ->
+                vm.updateMapFeature(updated)
+                editingFeature = null
+                statusMessage = "تغییرات «${updated.name}» ذخیره شد."
+            }
+        )
+    }
+
+    // Full-screen Photo Preview
+    previewPhotoPath?.let { path ->
+        PhotoPreviewDialog(
+            photoPath = path,
+            onDismiss = { previewPhotoPath = null }
         )
     }
 
@@ -1250,9 +1473,10 @@ fun FieldMapScreen(
                                 onClick = {
                                     val first = f.coordinates.firstOrNull()
                                     if (first != null) {
-                                        webViewRef?.evaluateJavascript("panToPoint(${first.lat}, ${first.lon}, 16);", null)
+                                        evalMapJs("panToPoint(${first.lat}, ${first.lon}, 16);")
                                     }
                                     showFeaturesSheet = false
+                                    selectedFeatureIdForPopup = f.id
                                 },
                                 border = BorderStroke(1.dp, Color(f.colorHex).copy(alpha = 0.6f)),
                                 modifier = Modifier.fillMaxWidth()
@@ -1278,7 +1502,12 @@ fun FieldMapScreen(
                                             MapFeatureType.TRACK -> "ترک GPS • ${formatGeoLength(GeoCalculator.polylineLengthMeters(f.coordinates))} (${f.coordinates.size} نقطه)"
                                             MapFeatureType.POLYGON -> "چندضلعی • ${formatGeoArea(GeoCalculator.geographicPolygonAreaSqMeters(f.coordinates))}"
                                         }
-                                        Text(info, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        val photoSuffix = if (f.photoPaths.isNotEmpty()) " • ${f.photoPaths.size} عکس" else ""
+                                        Text(
+                                            info + photoSuffix,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
                                         if (f.notes.isNotBlank()) {
                                             Text(f.notes, style = MaterialTheme.typography.labelSmall)
                                         }

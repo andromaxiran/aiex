@@ -376,7 +376,8 @@ object GeoExporter {
     fun exportFieldMapGeoJson(
         context: Context,
         project: ProjectEntity,
-        features: List<FieldMapFeature>
+        features: List<FieldMapFeature>,
+        fileTag: String? = null
     ): File {
         val featureArray = JSONArray()
         features.forEach { f ->
@@ -418,6 +419,7 @@ object GeoExporter {
                 put("featureType", f.type.name)
                 put("color", String.format("#%06X", 0xFFFFFF and f.colorHex.toInt()))
                 put("notes", f.notes)
+                put("photoCount", f.photoPaths.size)
             }
             featureArray.put(JSONObject().apply {
                 put("type", "Feature")
@@ -430,7 +432,8 @@ object GeoExporter {
             put("name", project.name)
             put("features", featureArray)
         }
-        val file = File(exportDir(context), "ZaminLayeh_Map_${project.id}_${timestamp()}.geojson")
+        val suffix = fileTag?.let { "_${sanitizeFileName(it)}" }.orEmpty()
+        val file = File(exportDir(context), "ZaminLayeh_Map_${project.id}${suffix}_${timestamp()}.geojson")
         file.writeText(root.toString(2), Charsets.UTF_8)
         return file
     }
@@ -438,31 +441,54 @@ object GeoExporter {
     fun exportFieldMapKml(
         context: Context,
         project: ProjectEntity,
-        features: List<FieldMapFeature>
+        features: List<FieldMapFeature>,
+        fileTag: String? = null
     ): File {
-        val file = File(exportDir(context), "ZaminLayeh_Map_${project.id}_${timestamp()}.kml")
-        file.writeText(buildKmlString(project, features), Charsets.UTF_8)
+        val suffix = fileTag?.let { "_${sanitizeFileName(it)}" }.orEmpty()
+        val file = File(exportDir(context), "ZaminLayeh_Map_${project.id}${suffix}_${timestamp()}.kml")
+        file.writeText(buildKmlString(project, features, includeKmzPhotoRefs = false), Charsets.UTF_8)
         return file
     }
 
     fun exportFieldMapKmz(
         context: Context,
         project: ProjectEntity,
-        features: List<FieldMapFeature>
+        features: List<FieldMapFeature>,
+        fileTag: String? = null
     ): File {
-        val file = File(exportDir(context), "ZaminLayeh_Map_${project.id}_${timestamp()}.kmz")
-        val kmlBytes = buildKmlString(project, features).toByteArray(Charsets.UTF_8)
+        val suffix = fileTag?.let { "_${sanitizeFileName(it)}" }.orEmpty()
+        val file = File(exportDir(context), "ZaminLayeh_Map_${project.id}${suffix}_${timestamp()}.kmz")
+        val kmlBytes = buildKmlString(project, features, includeKmzPhotoRefs = true).toByteArray(Charsets.UTF_8)
+        val addedEntries = mutableSetOf<String>()
         ZipOutputStream(FileOutputStream(file)).use { zos ->
             zos.putNextEntry(ZipEntry("doc.kml"))
             zos.write(kmlBytes)
             zos.closeEntry()
+
+            features.forEach { f ->
+                f.photoPaths.forEach { path ->
+                    val photoFile = File(path)
+                    if (photoFile.exists() && photoFile.isFile) {
+                        val entryName = "files/${photoFile.name}"
+                        if (addedEntries.add(entryName)) {
+                            zos.putNextEntry(ZipEntry(entryName))
+                            photoFile.inputStream().use { it.copyTo(zos) }
+                            zos.closeEntry()
+                        }
+                    }
+                }
+            }
         }
         return file
     }
 
+    private fun sanitizeFileName(raw: String): String =
+        raw.trim().replace(Regex("[^\\p{L}\\p{N}_-]+"), "_").take(28).ifBlank { "feature" }
+
     private fun buildKmlString(
         project: ProjectEntity,
-        features: List<FieldMapFeature>
+        features: List<FieldMapFeature>,
+        includeKmzPhotoRefs: Boolean
     ): String {
         val sb = StringBuilder()
         sb.append("""<?xml version="1.0" encoding="UTF-8"?>""").append("\n")
@@ -473,7 +499,18 @@ object GeoExporter {
             if (f.coordinates.isEmpty()) return@forEach
             sb.append("    <Placemark>\n")
             sb.append("      <name>${escapeXml(f.name)}</name>\n")
-            if (f.notes.isNotBlank()) {
+            val validPhotos = if (includeKmzPhotoRefs) {
+                f.photoPaths.mapNotNull { path -> File(path).takeIf { it.exists() && it.isFile }?.name }
+            } else emptyList()
+            if (validPhotos.isNotEmpty()) {
+                val htmlBody = buildString {
+                    if (f.notes.isNotBlank()) append(escapeXml(f.notes)).append("<br/>")
+                    validPhotos.forEach { name ->
+                        append("""<img src="files/${escapeXml(name)}" width="320" /><br/>""")
+                    }
+                }
+                sb.append("      <description><![CDATA[$htmlBody]]></description>\n")
+            } else if (f.notes.isNotBlank()) {
                 sb.append("      <description>${escapeXml(f.notes)}</description>\n")
             }
             val coordsText = buildString {

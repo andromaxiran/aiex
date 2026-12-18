@@ -2,21 +2,34 @@ package com.example.viewmodel
 
 import android.app.Application
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
+import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.ai.OfflineRockProfile
+import com.example.ai.OfflineRockVisionAnalyzer
+import com.example.ai.RockAnalysisResult
+import com.example.ai.RockAnalysisService
+import com.example.ai.RockAnalysisUiState
+import com.example.ai.RockFieldClues
 import com.example.data.local.GeoLayerDatabase
 import com.example.data.local.entity.ClinoMeasurementEntity
 import com.example.data.local.entity.GeoCatalogItemEntity
 import com.example.data.local.entity.ProjectEntity
+import java.io.File
+import java.io.FileOutputStream
 import java.util.UUID
 import com.example.data.repository.GeoRepository
 import com.example.domain.calc.GeoCalculator
 import com.example.domain.model.*
 import com.example.export.KmlKmzImporter
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
@@ -68,6 +81,10 @@ class GeoViewModel(app: Application) : AndroidViewModel(app) {
 
     val pendingMapFocusPoint = MutableStateFlow<LatLonPoint?>(null)
     val pendingMapStatusMessage = MutableStateFlow<String?>(null)
+
+    private val rockAnalysisService = RockAnalysisService()
+    private val _rockAnalysisState = MutableStateFlow<RockAnalysisUiState>(RockAnalysisUiState.Idle)
+    val rockAnalysisState: StateFlow<RockAnalysisUiState> = _rockAnalysisState.asStateFlow()
 
     val toolMode = MutableStateFlow(ToolMode.DRAW_LAYER)
     val selectedLayerId = MutableStateFlow<String?>(null)
@@ -314,10 +331,12 @@ class GeoViewModel(app: Application) : AndroidViewModel(app) {
         colorHex: Long,
         coordinates: List<LatLonPoint>,
         notes: String = "",
-        existingId: String? = null
+        existingId: String? = null,
+        photoPaths: List<String>? = null
     ) {
         if (coordinates.isEmpty()) return
         val pid = _currentProjectId.value
+        val existing = existingId?.let { id -> mapFeatures.value.firstOrNull { it.id == id } }
         val fallbackName = when (type) {
             MapFeatureType.POINT -> "نقطه ${mapFeatures.value.count { it.type == MapFeatureType.POINT } + 1}"
             MapFeatureType.POLYLINE -> "مسیر ${mapFeatures.value.count { it.type == MapFeatureType.POLYLINE } + 1}"
@@ -328,19 +347,93 @@ class GeoViewModel(app: Application) : AndroidViewModel(app) {
             repo.upsertMapFeature(
                 FieldMapFeature(
                     id = existingId ?: UUID.randomUUID().toString(),
-                    projectId = pid,
+                    projectId = existing?.projectId ?: pid,
                     name = name.ifBlank { fallbackName },
                     type = type,
                     colorHex = colorHex,
                     coordinates = coordinates,
-                    notes = notes
+                    notes = notes,
+                    createdAtMillis = existing?.createdAtMillis ?: System.currentTimeMillis(),
+                    photoPaths = photoPaths ?: existing?.photoPaths ?: emptyList()
                 )
             )
         }
     }
 
+    fun updateMapFeature(updated: FieldMapFeature) {
+        if (updated.coordinates.isEmpty()) return
+        viewModelScope.launch {
+            repo.upsertMapFeature(updated)
+        }
+    }
+
+    fun attachPhotoToMapFeature(
+        context: Context,
+        featureId: String,
+        sourceUri: Uri,
+        onDone: (Boolean, String) -> Unit
+    ) {
+        viewModelScope.launch {
+            runCatching {
+                val targetFeature = mapFeatures.value.firstOrNull { it.id == featureId }
+                    ?: error("عارضه مورد نظر یافت نشد.")
+                val savedPath = withContext(Dispatchers.IO) {
+                    saveScaledPhotoToInternal(context, sourceUri)
+                }
+                repo.upsertMapFeature(
+                    targetFeature.copy(photoPaths = targetFeature.photoPaths + savedPath)
+                )
+            }.onSuccess {
+                onDone(true, "عکس به عارضه اضافه شد.")
+            }.onFailure { err ->
+                onDone(false, "خطا در افزودن عکس: ${err.localizedMessage ?: "ناموفق"}")
+            }
+        }
+    }
+
+    fun removePhotoFromMapFeature(featureId: String, photoPath: String) {
+        viewModelScope.launch {
+            val targetFeature = mapFeatures.value.firstOrNull { it.id == featureId } ?: return@launch
+            val updated = targetFeature.copy(photoPaths = targetFeature.photoPaths.filterNot { it == photoPath })
+            repo.upsertMapFeature(updated)
+            withContext(Dispatchers.IO) {
+                runCatching { File(photoPath).delete() }
+            }
+        }
+    }
+
+    private fun saveScaledPhotoToInternal(context: Context, uri: Uri): String {
+        val dir = File(context.filesDir, "feature_photos").apply { if (!exists()) mkdirs() }
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream, null, bounds)
+        } ?: error("تصویر قابل خواندن نیست.")
+
+        val maxDim = 1600
+        var sampleSize = 1
+        while (bounds.outWidth / sampleSize > maxDim || bounds.outHeight / sampleSize > maxDim) {
+            sampleSize *= 2
+        }
+        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+        val bmp = context.contentResolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream, null, decodeOpts)
+        } ?: error("خطا در پردازش تصویر.")
+
+        val dest = File(dir, "photo_${UUID.randomUUID()}.jpg")
+        FileOutputStream(dest).use { out ->
+            bmp.compress(Bitmap.CompressFormat.JPEG, 86, out)
+        }
+        bmp.recycle()
+        return dest.absolutePath
+    }
+
     fun deleteMapFeature(feature: FieldMapFeature) {
-        viewModelScope.launch { repo.deleteMapFeature(feature) }
+        viewModelScope.launch {
+            repo.deleteMapFeature(feature)
+            withContext(Dispatchers.IO) {
+                feature.photoPaths.forEach { path -> runCatching { File(path).delete() } }
+            }
+        }
     }
 
     fun startTrack() {
@@ -555,5 +648,145 @@ class GeoViewModel(app: Application) : AndroidViewModel(app) {
                 onDone?.invoke(false, msg, null)
             }
         }
+    }
+
+    fun resetRockAnalysisState() {
+        _rockAnalysisState.value = RockAnalysisUiState.Idle
+    }
+
+    fun analyzeRockOffline(
+        context: Context,
+        uri: Uri?,
+        fieldClues: RockFieldClues,
+        fieldNotes: String
+    ) {
+        viewModelScope.launch {
+            _rockAnalysisState.value = RockAnalysisUiState.Loading
+            var scaledBitmap: Bitmap? = null
+            try {
+                if (uri != null) {
+                    scaledBitmap = withContext(Dispatchers.IO) {
+                        decodeScaledBitmapForAi(context, uri)
+                    }
+                }
+                val result = withContext(Dispatchers.Default) {
+                    OfflineRockVisionAnalyzer.analyzeOffline(
+                        bitmap = scaledBitmap,
+                        fieldClues = fieldClues,
+                        fieldNotes = fieldNotes,
+                        catalogItems = catalogItems.value
+                    )
+                }
+                _rockAnalysisState.value = RockAnalysisUiState.Success(result)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("GeoViewModel", "Offline rock analysis failed", e)
+                _rockAnalysisState.value = RockAnalysisUiState.Error(
+                    e.localizedMessage ?: "خطا در پردازش آفلاین تصویر سنگ."
+                )
+            } finally {
+                scaledBitmap?.recycle()
+            }
+        }
+    }
+
+    fun analyzeRockFromUri(
+        context: Context,
+        uri: Uri,
+        fieldNotes: String,
+        fieldClues: RockFieldClues = RockFieldClues()
+    ) {
+        viewModelScope.launch {
+            _rockAnalysisState.value = RockAnalysisUiState.Loading
+            var scaledBitmap: Bitmap? = null
+            try {
+                scaledBitmap = withContext(Dispatchers.IO) {
+                    decodeScaledBitmapForAi(context, uri)
+                }
+                val result = rockAnalysisService.identifyRock(scaledBitmap, fieldNotes, fieldClues)
+                _rockAnalysisState.value = RockAnalysisUiState.Success(result)
+            } catch (e: TimeoutCancellationException) {
+                Log.e("GeoViewModel", "Rock analysis timed out after fallback attempt", e)
+                _rockAnalysisState.value = RockAnalysisUiState.Error(
+                    "زمان تحلیل آنلاین به پایان رسید. در مناطق بدون اینترنت می‌توانید از دکمه «تحلیل آفلاین» استفاده کنید."
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("GeoViewModel", "Rock analysis failed", e)
+                _rockAnalysisState.value = RockAnalysisUiState.Error(
+                    e.localizedMessage ?: "خطا در اتصال به سرویس آنلاین. از تحلیل آفلاین استفاده کنید."
+                )
+            } finally {
+                scaledBitmap?.recycle()
+            }
+        }
+    }
+
+    fun applyIdentifiedRockToEditor(result: RockAnalysisResult) {
+        activeRockName.value = result.rockNameFa
+        activeColorHex.value = result.colorHex
+        activeHatch.value = when (result.category) {
+            "رسوبی" -> HatchPattern.BRICK
+            "آذرین" -> HatchPattern.CROSSES
+            "دگرگونی" -> HatchPattern.DIAGONAL
+            "کانی یا رگه معدنی" -> HatchPattern.CROSS_HATCH
+            else -> HatchPattern.SOLID
+        }
+    }
+
+    fun applyOfflineProfileToEditor(profile: OfflineRockProfile) {
+        activeRockName.value = profile.nameFa
+        activeColorHex.value = profile.colorHex
+        activeHatch.value = profile.hatchPattern
+    }
+
+    fun saveIdentifiedRockToCatalog(result: RockAnalysisResult) {
+        val cat = when (result.category) {
+            "آذرین" -> GeoCatalogCategory.IGNEOUS.name
+            "رسوبی" -> GeoCatalogCategory.SEDIMENTARY.name
+            "دگرگونی" -> GeoCatalogCategory.METAMORPHIC.name
+            else -> GeoCatalogCategory.MINERAL.name
+        }
+        val hatch = when (result.category) {
+            "رسوبی" -> HatchPattern.BRICK.name
+            "آذرین" -> HatchPattern.CROSSES.name
+            "دگرگونی" -> HatchPattern.DIAGONAL.name
+            else -> HatchPattern.CROSS_HATCH.name
+        }
+        addCatalogItem(
+            GeoCatalogItemEntity(
+                category = cat,
+                nameFa = result.rockNameFa,
+                nameEn = result.rockNameEn,
+                colorHex = result.colorHex,
+                hatchPattern = hatch,
+                symbolCode = result.rockNameEn.take(4).uppercase().ifBlank { "ROCK" },
+                description = buildString {
+                    if (result.textureAndGrain.isNotBlank()) append("بافت: ${result.textureAndGrain}. ")
+                    if (result.dominantMinerals.isNotEmpty()) append("کانی‌ها: ${result.dominantMinerals.joinToString("، ")}. ")
+                    append(result.engineeringNotes)
+                },
+                isCustom = true
+            )
+        )
+    }
+
+    private fun decodeScaledBitmapForAi(context: Context, uri: Uri): Bitmap {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream, null, bounds)
+        } ?: error("تصویر انتخاب‌شده قابل خواندن نیست.")
+
+        val maxDim = 1280
+        var sampleSize = 1
+        while (bounds.outWidth / sampleSize > maxDim || bounds.outHeight / sampleSize > maxDim) {
+            sampleSize *= 2
+        }
+        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+        return context.contentResolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream, null, decodeOpts)
+        } ?: error("خطا در بارگذاری تصویر.")
     }
 }

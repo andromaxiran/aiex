@@ -28,6 +28,7 @@ class NavigationUiTest {
             "menu_boreholes",
             "menu_clino",
             "menu_field_map",
+            "menu_rock_id",
             "menu_3d",
             "menu_export",
             "menu_database",
@@ -64,5 +65,21 @@ class NavigationUiTest {
         rule.onNodeWithTag("sample_from_input").assertTextContains("200.2")
         rule.onNodeWithTag("sample_save_button").performClick()
         rule.waitForIdle()
+    }
+
+    @Test
+    fun offlineRockIdentifier_tabsAndOfflineClueAnalysis() {
+        rule.onNodeWithTag("menu_rock_id").performScrollTo().performClick()
+        rule.waitForIdle()
+
+        rule.onNodeWithTag("rock_tab_guide").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("guide_search_input").assertIsDisplayed()
+        rule.onNodeWithTag("guide_rock_card_limestone").performScrollTo().assertIsDisplayed()
+
+        rule.onNodeWithTag("rock_tab_vision").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("rock_analyze_offline_button").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithTag("rock_notes_input").performScrollTo().assertIsDisplayed()
     }
 }

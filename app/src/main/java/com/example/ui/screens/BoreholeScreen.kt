@@ -129,6 +129,7 @@ fun BoreholeScreen(
                             }
                             Text("مختصات: X=${bh.eastingX}, Y=${bh.northingY}, Z=${bh.elevationZ}", style = MaterialTheme.typography.bodySmall)
                             Text("عمق: ${bh.totalDepthM}m | زاویه: ${bh.inclinationDeg}° | آزیموت: ${bh.azimuthDeg}°", style = MaterialTheme.typography.bodySmall)
+                            Text("لایه لیتولوژی: ${bh.intervals.size} | نمونه عیار: ${bh.samples.size}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                             Spacer(Modifier.height(6.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedButton(
@@ -148,9 +149,15 @@ fun BoreholeScreen(
                     item {
                         Card(modifier = Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(12.dp)) {
-                                Text("نمایش گرافیکی لاگ حفاری (${bh.boreholeCode})", fontWeight = FontWeight.Bold)
+                                Text(
+                                    "نمایش گرافیکی لاگ حفاری (${bh.boreholeCode}) • ${bh.intervals.size} لایه",
+                                    fontWeight = FontWeight.Bold
+                                )
                                 Spacer(Modifier.height(6.dp))
-                                BoreholeLogCanvas(borehole = bh)
+                                BoreholeLogCanvas(
+                                    borehole = bh,
+                                    modifier = Modifier.testTag("borehole_log_canvas")
+                                )
                             }
                         }
                     }

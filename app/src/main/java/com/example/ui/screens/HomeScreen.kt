@@ -84,6 +84,9 @@ fun HomeScreen(
         HomeMenuItem("menu_field_map", "نقشه ماهواره‌ای و ترسیم", "نقطه، خط، چندضلعی و ثبت ترک", Icons.Default.SatelliteAlt, Color(0xFF1B5E20)) {
             onNavigate(Routes.FIELD_MAP)
         },
+        HomeMenuItem("menu_rock_id", "تشخیص نوع سنگ", "دوربین، پردازش آفلاین و راهنمای صحرایی", Icons.Default.CameraAlt, Color(0xFF00796B)) {
+            onNavigate(Routes.ROCK_ID)
+        },
         HomeMenuItem("menu_about", "درباره زمین‌لایه", "مشخصات نرم‌افزار و سازنده", Icons.Default.Info, Color(0xFF37474F)) {
             onNavigate(Routes.ABOUT)
         }

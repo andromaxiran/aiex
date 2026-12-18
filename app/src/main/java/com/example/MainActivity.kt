@@ -16,6 +16,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import com.example.ai.configureAppCheck
 import com.example.ui.screens.*
 import com.example.ui.theme.GeoLayerTheme
 import com.example.viewmodel.GeoViewModel
@@ -33,6 +34,7 @@ object Routes {
     const val CALCULATORS = "calculators"
     const val CLINO = "clino"
     const val FIELD_MAP = "field_map"
+    const val ROCK_ID = "rock_id"
     const val ABOUT = "about"
 }
 
@@ -42,6 +44,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        configureAppCheck(this, intent)
         enableEdgeToEdge()
         captureIntentUri(intent)
 
@@ -107,6 +110,13 @@ class MainActivity : ComponentActivity() {
                         }
                         composable(Routes.FIELD_MAP) {
                             FieldMapScreen(vm = vm, onBack = { nav.popBackStack() })
+                        }
+                        composable(Routes.ROCK_ID) {
+                            RockIdentifierScreen(
+                                vm = vm,
+                                onBack = { nav.popBackStack() },
+                                onOpenEditor = { nav.navigate(Routes.EDITOR) }
+                            )
                         }
                         composable(Routes.ABOUT) {
                             AboutScreen(onBack = { nav.popBackStack() })

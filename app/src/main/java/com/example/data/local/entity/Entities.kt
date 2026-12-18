@@ -150,5 +150,6 @@ data class MapFeatureEntity(
     val colorHex: Long,
     val coordinatesJson: String,
     val notes: String,
-    val createdAtMillis: Long = System.currentTimeMillis()
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val photosJson: String = "[]"
 )

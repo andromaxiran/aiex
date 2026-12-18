@@ -19,7 +19,7 @@ import com.example.data.local.entity.*
         ClinoMeasurementEntity::class,
         MapFeatureEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class GeoLayerDatabase : RoomDatabase() {
@@ -75,6 +75,14 @@ abstract class GeoLayerDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE `map_features` ADD COLUMN `photosJson` TEXT NOT NULL DEFAULT '[]'"
+                )
+            }
+        }
+
         fun getInstance(context: Context): GeoLayerDatabase {
             return INSTANCE ?: synchronized(this) {
                 Room.databaseBuilder(
@@ -82,7 +90,7 @@ abstract class GeoLayerDatabase : RoomDatabase() {
                     GeoLayerDatabase::class.java,
                     "geolayer_offline.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
                     .also { INSTANCE = it }
             }
