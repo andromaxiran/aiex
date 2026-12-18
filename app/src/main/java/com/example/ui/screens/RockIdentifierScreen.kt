@@ -45,7 +45,8 @@ import java.io.File
 fun RockIdentifierScreen(
     vm: GeoViewModel,
     onBack: () -> Unit,
-    onOpenEditor: () -> Unit
+    onOpenEditor: () -> Unit,
+    onOpenMap: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val analysisState by vm.rockAnalysisState.collectAsStateWithLifecycle()
@@ -58,6 +59,8 @@ fun RockIdentifierScreen(
     var fieldClues by remember { mutableStateOf(RockFieldClues()) }
     var localError by remember { mutableStateOf<String?>(null) }
     var savedToCatalogBanner by remember { mutableStateOf(false) }
+    var mapSaveFeedback by remember { mutableStateOf<String?>(null) }
+    var resultPendingMapDialog by remember { mutableStateOf<RockAnalysisResult?>(null) }
 
     val previewBitmap by produceState<ImageBitmap?>(initialValue = null, selectedImageUri) {
         val uri = selectedImageUri
@@ -404,6 +407,7 @@ fun RockIdentifierScreen(
                             RockAnalysisResultCard(
                                 result = state.result,
                                 savedToCatalog = savedToCatalogBanner,
+                                mapSaveFeedback = mapSaveFeedback,
                                 onSaveToCatalog = {
                                     vm.saveIdentifiedRockToCatalog(state.result)
                                     savedToCatalogBanner = true
@@ -411,13 +415,46 @@ fun RockIdentifierScreen(
                                 onApplyToEditor = {
                                     vm.applyIdentifiedRockToEditor(state.result)
                                     onOpenEditor()
-                                }
+                                },
+                                onSaveToMap = {
+                                    mapSaveFeedback = null
+                                    resultPendingMapDialog = state.result
+                                },
+                                onOpenMap = onOpenMap
                             )
                         }
                     }
                 }
             }
         }
+    }
+
+    resultPendingMapDialog?.let { targetResult ->
+        SaveRockToMapDialog(
+            result = targetResult,
+            capturedImageUri = selectedImageUri,
+            initialUserNotes = fieldNotes,
+            onDismiss = { resultPendingMapDialog = null },
+            onSave = { pointName, lat, lon, altM, notes, attachPhoto, openMap ->
+                resultPendingMapDialog = null
+                vm.saveRockIdentificationToMap(
+                    context = context,
+                    result = targetResult,
+                    pointName = pointName,
+                    lat = lat,
+                    lon = lon,
+                    altitudeM = altM,
+                    notes = notes,
+                    attachPhotoUri = if (attachPhoto) selectedImageUri else null,
+                    focusOnMap = true
+                ) { ok, msg ->
+                    mapSaveFeedback = msg
+                    if (ok && openMap) {
+                        onOpenMap()
+                    }
+                }
+            }
+        )
     }
 }
 
@@ -426,8 +463,11 @@ fun RockIdentifierScreen(
 private fun RockAnalysisResultCard(
     result: RockAnalysisResult,
     savedToCatalog: Boolean,
+    mapSaveFeedback: String?,
     onSaveToCatalog: () -> Unit,
-    onApplyToEditor: () -> Unit
+    onApplyToEditor: () -> Unit,
+    onSaveToMap: () -> Unit,
+    onOpenMap: () -> Unit
 ) {
     Card(
         modifier = Modifier.fillMaxWidth().testTag("rock_result_card"),
@@ -609,6 +649,38 @@ private fun RockAnalysisResultCard(
                     Icon(Icons.Default.Draw, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(4.dp))
                     Text("استفاده در مقطع")
+                }
+            }
+
+            FilledTonalButton(
+                onClick = onSaveToMap,
+                modifier = Modifier.fillMaxWidth().testTag("rock_save_to_map")
+            ) {
+                Icon(Icons.Default.AddLocationAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("ثبت موقعیت سنگ روی نقشه (با GPS)")
+            }
+
+            mapSaveFeedback?.let { feedback ->
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = feedback,
+                            style = MaterialTheme.typography.labelMedium,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = onOpenMap) {
+                            Text("نمایش نقشه")
+                        }
+                    }
                 }
             }
         }

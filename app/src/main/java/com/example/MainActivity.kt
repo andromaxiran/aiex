@@ -105,7 +105,12 @@ class MainActivity : ComponentActivity() {
                             ClinoScreen(
                                 vm = vm,
                                 onBack = { nav.popBackStack() },
-                                onOpenEditor = { nav.navigate(Routes.EDITOR) }
+                                onOpenEditor = { nav.navigate(Routes.EDITOR) },
+                                onOpenMap = {
+                                    nav.navigate(Routes.FIELD_MAP) {
+                                        launchSingleTop = true
+                                    }
+                                }
                             )
                         }
                         composable(Routes.FIELD_MAP) {
@@ -115,7 +120,12 @@ class MainActivity : ComponentActivity() {
                             RockIdentifierScreen(
                                 vm = vm,
                                 onBack = { nav.popBackStack() },
-                                onOpenEditor = { nav.navigate(Routes.EDITOR) }
+                                onOpenEditor = { nav.navigate(Routes.EDITOR) },
+                                onOpenMap = {
+                                    nav.navigate(Routes.FIELD_MAP) {
+                                        launchSingleTop = true
+                                    }
+                                }
                             )
                         }
                         composable(Routes.ABOUT) {

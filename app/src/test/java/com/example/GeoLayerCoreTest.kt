@@ -212,4 +212,28 @@ class GeoLayerCoreTest {
         assertEquals(3, parsed[1].coordinates.size)
         assertEquals(0xFF00FF00L, parsed[1].colorHex)
     }
+
+    @Test
+    fun `clino measurement persists GPS coordinates and altitude`() = runTest {
+        val pid = repo.ensureDefaultSampleProject()
+        val m = com.example.data.local.entity.ClinoMeasurementEntity(
+            id = "clino-gps-1",
+            projectId = pid,
+            label = "لایه آهک شمالی",
+            dipDeg = 32.5f,
+            dipDirectionDeg = 120f,
+            strikeDeg = 30f,
+            latitude = 29.94812,
+            longitude = 55.87123,
+            altitudeM = 2150.0,
+            gpsAccuracyM = 4.5f
+        )
+        repo.saveClinoMeasurement(m)
+        val saved = repo.observeClinoMeasurements(pid).first().firstOrNull { it.id == "clino-gps-1" }
+        assertNotNull(saved)
+        assertEquals(29.94812, saved!!.latitude!!, 1e-5)
+        assertEquals(55.87123, saved.longitude!!, 1e-5)
+        assertEquals(2150.0, saved.altitudeM!!, 0.1)
+        assertEquals(4.5f, saved.gpsAccuracyM!!, 0.1f)
+    }
 }

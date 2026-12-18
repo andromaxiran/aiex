@@ -127,7 +127,11 @@ data class ClinoMeasurementEntity(
     val dipDeg: Float,
     val dipDirectionDeg: Float,
     val strikeDeg: Float,
-    val recordedAtMillis: Long = System.currentTimeMillis()
+    val recordedAtMillis: Long = System.currentTimeMillis(),
+    val latitude: Double? = null,
+    val longitude: Double? = null,
+    val altitudeM: Double? = null,
+    val gpsAccuracyM: Float? = null
 )
 
 @Entity(

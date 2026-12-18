@@ -285,22 +285,92 @@ class GeoViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun recordClinoMeasurement(label: String, dipDeg: Float, dipDirectionDeg: Float, strikeDeg: Float, applyToEditor: Boolean = true) {
+    fun recordClinoMeasurement(
+        label: String,
+        dipDeg: Float,
+        dipDirectionDeg: Float,
+        strikeDeg: Float,
+        applyToEditor: Boolean = true,
+        latitude: Double? = null,
+        longitude: Double? = null,
+        altitudeM: Double? = null,
+        gpsAccuracyM: Float? = null,
+        alsoSaveOnMap: Boolean = false
+    ) {
         val pid = _currentProjectId.value
+        val resolvedLabel = label.ifBlank { activeRockName.value }
+        val entity = ClinoMeasurementEntity(
+            id = UUID.randomUUID().toString(),
+            projectId = pid,
+            label = resolvedLabel,
+            dipDeg = dipDeg,
+            dipDirectionDeg = dipDirectionDeg,
+            strikeDeg = strikeDeg,
+            latitude = latitude,
+            longitude = longitude,
+            altitudeM = altitudeM,
+            gpsAccuracyM = gpsAccuracyM
+        )
         viewModelScope.launch {
-            repo.saveClinoMeasurement(
-                ClinoMeasurementEntity(
-                    id = UUID.randomUUID().toString(),
-                    projectId = pid,
-                    label = label.ifBlank { activeRockName.value },
-                    dipDeg = dipDeg,
-                    dipDirectionDeg = dipDirectionDeg,
-                    strikeDeg = strikeDeg
+            repo.saveClinoMeasurement(entity)
+            if (alsoSaveOnMap && latitude != null && longitude != null) {
+                val mapNote = buildString {
+                    append("شیب (Dip): ${"%.1f".format(dipDeg)}°\n")
+                    append("امتداد (Strike): ${"%.0f".format(strikeDeg)}°\n")
+                    append("جهت شیب (Dip Dir): ${"%.0f".format(dipDirectionDeg)}°")
+                    altitudeM?.let { append("\nارتفاع: ${"%.0f".format(it)} متر") }
+                    gpsAccuracyM?.let { append(" (دقت ±${"%.0f".format(it)}m)") }
+                }
+                repo.upsertMapFeature(
+                    FieldMapFeature(
+                        projectId = pid,
+                        name = "$resolvedLabel (${"%.0f".format(strikeDeg)}°/${"%.0f".format(dipDeg)}°)",
+                        type = MapFeatureType.POINT,
+                        colorHex = 0xFFD84315L,
+                        coordinates = listOf(LatLonPoint(latitude, longitude)),
+                        notes = mapNote
+                    )
                 )
-            )
+                pendingMapFocusPoint.value = LatLonPoint(latitude, longitude)
+                pendingMapStatusMessage.value = "موقعیت لایه $resolvedLabel روی نقشه ثبت شد."
+            }
         }
         if (applyToEditor) {
             applyClinoToEditor(dipDeg, strikeDeg)
+        }
+    }
+
+    fun focusMapOnPoint(point: LatLonPoint, message: String? = null) {
+        pendingMapFocusPoint.value = point
+        if (!message.isNullOrBlank()) {
+            pendingMapStatusMessage.value = message
+        }
+    }
+
+    fun saveClinoMeasurementToMap(measurement: ClinoMeasurementEntity) {
+        val lat = measurement.latitude ?: return
+        val lon = measurement.longitude ?: return
+        val pt = LatLonPoint(lat, lon)
+        val pid = measurement.projectId
+        viewModelScope.launch {
+            val mapNote = buildString {
+                append("شیب (Dip): ${"%.1f".format(measurement.dipDeg)}°\n")
+                append("امتداد (Strike): ${"%.0f".format(measurement.strikeDeg)}°\n")
+                append("جهت شیب: ${"%.0f".format(measurement.dipDirectionDeg)}°")
+                measurement.altitudeM?.let { append("\nارتفاع: ${"%.0f".format(it)} متر") }
+            }
+            repo.upsertMapFeature(
+                FieldMapFeature(
+                    projectId = pid,
+                    name = "${measurement.label} (${"%.0f".format(measurement.strikeDeg)}°/${"%.0f".format(measurement.dipDeg)}°)",
+                    type = MapFeatureType.POINT,
+                    colorHex = 0xFFD84315L,
+                    coordinates = listOf(pt),
+                    notes = mapNote
+                )
+            )
+            pendingMapFocusPoint.value = pt
+            pendingMapStatusMessage.value = "نقطه شیب و امتداد ${measurement.label} روی نقشه ثبت شد."
         }
     }
 
@@ -740,6 +810,63 @@ class GeoViewModel(app: Application) : AndroidViewModel(app) {
         activeRockName.value = profile.nameFa
         activeColorHex.value = profile.colorHex
         activeHatch.value = profile.hatchPattern
+    }
+
+    fun saveRockIdentificationToMap(
+        context: Context,
+        result: RockAnalysisResult,
+        pointName: String,
+        lat: Double,
+        lon: Double,
+        altitudeM: Double?,
+        notes: String,
+        attachPhotoUri: Uri?,
+        focusOnMap: Boolean = true,
+        onDone: (Boolean, String) -> Unit
+    ) {
+        viewModelScope.launch {
+            runCatching {
+                val pid = _currentProjectId.value.takeIf { it > 0L } ?: repo.ensureDefaultSampleProject()
+                val photoList = if (attachPhotoUri != null) {
+                    val savedPath = withContext(Dispatchers.IO) {
+                        saveScaledPhotoToInternal(context, attachPhotoUri)
+                    }
+                    listOf(savedPath)
+                } else {
+                    emptyList()
+                }
+                val finalNotes = buildString {
+                    append("${result.rockNameFa} (${result.rockNameEn}) • رده: ${result.category}")
+                    if (result.dominantMinerals.isNotEmpty()) {
+                        append("\nکانی‌ها: ${result.dominantMinerals.joinToString("، ")}")
+                    }
+                    altitudeM?.let { append("\nارتفاع: ${"%.0f".format(it)} متر") }
+                    if (notes.isNotBlank()) {
+                        append("\n$notes")
+                    }
+                }
+                val pt = LatLonPoint(lat, lon)
+                repo.upsertMapFeature(
+                    FieldMapFeature(
+                        projectId = pid,
+                        name = pointName.ifBlank { result.rockNameFa },
+                        type = MapFeatureType.POINT,
+                        colorHex = result.colorHex,
+                        coordinates = listOf(pt),
+                        notes = finalNotes,
+                        photoPaths = photoList
+                    )
+                )
+                if (focusOnMap) {
+                    pendingMapFocusPoint.value = pt
+                    pendingMapStatusMessage.value = "موقعیت سنگ «${pointName.ifBlank { result.rockNameFa }}» روی نقشه ثبت شد."
+                }
+            }.onSuccess {
+                onDone(true, "موقعیت سنگ با موفقیت روی نقشه ثبت شد.")
+            }.onFailure { err ->
+                onDone(false, "خطا در ثبت موقعیت روی نقشه: ${err.localizedMessage ?: "ناموفق"}")
+            }
+        }
     }
 
     fun saveIdentifiedRockToCatalog(result: RockAnalysisResult) {

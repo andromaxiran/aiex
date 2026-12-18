@@ -51,7 +51,8 @@ private data class ClinoLiveReading(
 fun ClinoScreen(
     vm: GeoViewModel,
     onBack: () -> Unit,
-    onOpenEditor: () -> Unit
+    onOpenEditor: () -> Unit,
+    onOpenMap: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val measurements by vm.clinoMeasurements.collectAsStateWithLifecycle()
@@ -62,6 +63,11 @@ fun ClinoScreen(
     var frozenReading by remember { mutableStateOf<ClinoLiveReading?>(null) }
     var labelInput by remember { mutableStateOf(activeRock) }
     var feedbackMsg by remember { mutableStateOf("") }
+    var latText by remember { mutableStateOf("") }
+    var lonText by remember { mutableStateOf("") }
+    var altText by remember { mutableStateOf("") }
+    var gpsAccuracyM by remember { mutableStateOf<Float?>(null) }
+    var alsoSaveOnMap by remember { mutableStateOf(true) }
 
     DisposableEffect(context) {
         val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
@@ -206,7 +212,8 @@ fun ClinoScreen(
             modifier = Modifier
                 .padding(padding)
                 .fillMaxSize()
-                .padding(14.dp),
+                .padding(14.dp)
+                .testTag("clino_lazy_list"),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
@@ -300,8 +307,22 @@ fun ClinoScreen(
                             onValueChange = { labelInput = it },
                             label = { Text("نام واحد سنگی / یادداشت صحرایی") },
                             singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier.fillMaxWidth().testTag("clino_label_input")
                         )
+
+                        ClinoGpsLocationPanel(
+                            latText = latText,
+                            onLatChange = { latText = it },
+                            lonText = lonText,
+                            onLonChange = { lonText = it },
+                            altText = altText,
+                            onAltChange = { altText = it },
+                            gpsAccuracyM = gpsAccuracyM,
+                            onAccuracyChange = { gpsAccuracyM = it },
+                            alsoSaveOnMap = alsoSaveOnMap,
+                            onAlsoSaveOnMapChange = { alsoSaveOnMap = it }
+                        )
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -328,14 +349,30 @@ fun ClinoScreen(
                             Button(
                                 modifier = Modifier.weight(1f).testTag("clino_record_button"),
                                 onClick = {
+                                    val lat = latText.trim().replace(',', '.').toDoubleOrNull()
+                                    val lon = lonText.trim().replace(',', '.').toDoubleOrNull()
+                                    val alt = altText.trim().replace(',', '.').toDoubleOrNull()
+                                    val coordsValid = lat != null && lon != null &&
+                                        lat in -90.0..90.0 && lon in -180.0..180.0
                                     vm.recordClinoMeasurement(
                                         label = labelInput,
                                         dipDeg = shown.dipDeg,
                                         dipDirectionDeg = shown.dipDirectionDeg,
                                         strikeDeg = shown.strikeDeg,
-                                        applyToEditor = true
+                                        applyToEditor = true,
+                                        latitude = if (coordsValid) lat else null,
+                                        longitude = if (coordsValid) lon else null,
+                                        altitudeM = alt,
+                                        gpsAccuracyM = if (coordsValid) gpsAccuracyM else null,
+                                        alsoSaveOnMap = coordsValid && alsoSaveOnMap
                                     )
-                                    feedbackMsg = "ثبت شد: شیب ${"%.1f".format(shown.dipDeg)}° | امتداد ${"%.0f".format(shown.strikeDeg)}° (روی ابزار ترسیم اعمال شد)"
+                                    feedbackMsg = buildString {
+                                        append("ثبت شد: شیب ${"%.1f".format(shown.dipDeg)}° | امتداد ${"%.0f".format(shown.strikeDeg)}°")
+                                        if (coordsValid) {
+                                            append(" | GPS: ${"%.5f".format(lat)}, ${"%.5f".format(lon)}")
+                                            if (alsoSaveOnMap) append(" (روی نقشه نیز ثبت شد)")
+                                        }
+                                    }
                                 }
                             ) {
                                 Icon(Icons.Default.Check, contentDescription = null)
@@ -384,13 +421,36 @@ fun ClinoScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(m.label, fontWeight = FontWeight.Bold)
                                 Text(
                                     "شیب: ${"%.1f".format(m.dipDeg)}°  |  امتداد: ${"%.0f".format(m.strikeDeg)}°  |  جهت شیب: ${"%.0f".format(m.dipDirectionDeg)}°",
                                     style = MaterialTheme.typography.bodySmall
                                 )
+                                if (m.latitude != null && m.longitude != null) {
+                                    val gpsLine = buildString {
+                                        append(String.format(Locale.US, "GPS: %.5f, %.5f", m.latitude, m.longitude))
+                                        m.altitudeM?.let { append(" • ارتفاع: ${"%.0f".format(it)}m") }
+                                    }
+                                    Text(
+                                        text = gpsLine,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                }
                                 Text(fmt.format(Date(m.recordedAtMillis)), style = MaterialTheme.typography.labelSmall, color = Color.Gray)
+                            }
+                            if (m.latitude != null && m.longitude != null) {
+                                IconButton(
+                                    onClick = {
+                                        vm.saveClinoMeasurementToMap(m)
+                                        onOpenMap()
+                                    },
+                                    modifier = Modifier.testTag("clino_item_map_${m.id}")
+                                ) {
+                                    Icon(Icons.Default.LocationOn, contentDescription = "ثبت و نمایش روی نقشه", tint = Color(0xFF1B5E20))
+                                }
                             }
                             IconButton(onClick = {
                                 vm.applyClinoToEditor(m.dipDeg, m.strikeDeg)
