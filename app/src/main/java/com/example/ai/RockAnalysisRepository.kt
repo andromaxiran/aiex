@@ -64,7 +64,7 @@ sealed interface RockAnalysisUiState {
     data object Idle : RockAnalysisUiState
     data object Loading : RockAnalysisUiState
     data class Success(val result: RockAnalysisResult) : RockAnalysisUiState
-    data class Error(val message: String) : RockAnalysisUiState
+    data class Error(val message: String, val isOffline: Boolean = false) : RockAnalysisUiState
 }
 
 class RockAnalysisService {

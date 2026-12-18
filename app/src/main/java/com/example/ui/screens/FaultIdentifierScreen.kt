@@ -1,6 +1,5 @@
 package com.example.ui.screens
 
-import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -19,6 +18,7 @@ import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -36,6 +36,7 @@ import com.example.ai.FaultAnalysisResult
 import com.example.ai.FaultAnalysisUiState
 import com.example.ai.FaultClassificationType
 import com.example.ai.FaultFieldClues
+import com.example.util.UriBitmapDecoder
 import com.example.viewmodel.GeoViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -54,8 +55,8 @@ fun FaultIdentifierScreen(
     val analysisState by vm.faultAnalysisState.collectAsStateWithLifecycle()
 
     var selectedTab by remember { mutableIntStateOf(0) }
-    var selectedImageUri by remember { mutableStateOf<Uri?>(null) }
-    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+    var selectedImageUri by rememberSaveable { mutableStateOf<Uri?>(null) }
+    var pendingCameraUri by rememberSaveable { mutableStateOf<Uri?>(null) }
     var fieldNotes by remember { mutableStateOf("") }
     var fieldClues by remember { mutableStateOf(FaultFieldClues()) }
     var showOpenCvOverlay by remember { mutableStateOf(true) }
@@ -70,18 +71,7 @@ fun FaultIdentifierScreen(
         } else {
             withContext(Dispatchers.IO) {
                 runCatching {
-                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                    context.contentResolver.openInputStream(uri)?.use {
-                        BitmapFactory.decodeStream(it, null, bounds)
-                    }
-                    var sample = 1
-                    while (bounds.outWidth / sample > 1080 || bounds.outHeight / sample > 1080) {
-                        sample *= 2
-                    }
-                    val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-                    context.contentResolver.openInputStream(uri)?.use {
-                        BitmapFactory.decodeStream(it, null, opts)?.asImageBitmap()
-                    }
+                    UriBitmapDecoder.decodeScaledBitmap(context, uri, maxDim = 1080).asImageBitmap()
                 }.getOrNull()
             }
         }
@@ -113,7 +103,8 @@ fun FaultIdentifierScreen(
 
     fun launchCamera() {
         runCatching {
-            val file = File(context.cacheDir, "fault_scan_${System.currentTimeMillis()}.jpg")
+            val cacheDir = context.cacheDir.apply { if (!exists()) mkdirs() }
+            val file = File(cacheDir, "fault_scan_${System.currentTimeMillis()}.jpg")
             val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
             pendingCameraUri = uri
             cameraLauncher.launch(uri)

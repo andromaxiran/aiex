@@ -3,8 +3,8 @@ package com.example.viewmodel
 import android.app.Application
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.net.Uri
+import com.example.util.UriBitmapDecoder
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -503,21 +503,7 @@ class GeoViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun saveScaledPhotoToInternal(context: Context, uri: Uri): String {
         val dir = File(context.filesDir, "feature_photos").apply { if (!exists()) mkdirs() }
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        context.contentResolver.openInputStream(uri)?.use { stream ->
-            BitmapFactory.decodeStream(stream, null, bounds)
-        } ?: error("تصویر قابل خواندن نیست.")
-
-        val maxDim = 1600
-        var sampleSize = 1
-        while (bounds.outWidth / sampleSize > maxDim || bounds.outHeight / sampleSize > maxDim) {
-            sampleSize *= 2
-        }
-        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-        val bmp = context.contentResolver.openInputStream(uri)?.use { stream ->
-            BitmapFactory.decodeStream(stream, null, decodeOpts)
-        } ?: error("خطا در پردازش تصویر.")
-
+        val bmp = UriBitmapDecoder.decodeScaledBitmap(context, uri, maxDim = 1600)
         val dest = File(dir, "photo_${UUID.randomUUID()}.jpg")
         FileOutputStream(dest).use { out ->
             bmp.compress(Bitmap.CompressFormat.JPEG, 86, out)
@@ -782,7 +768,8 @@ class GeoViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) {
                 Log.e("GeoViewModel", "Offline rock analysis failed", e)
                 _rockAnalysisState.value = RockAnalysisUiState.Error(
-                    e.localizedMessage ?: "خطا در پردازش آفلاین تصویر سنگ."
+                    message = e.localizedMessage ?: "خطا در پردازش آفلاین تصویر سنگ.",
+                    isOffline = true
                 )
             } finally {
                 scaledBitmap?.recycle()
@@ -930,20 +917,7 @@ class GeoViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun decodeScaledBitmapForAi(context: Context, uri: Uri): Bitmap {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        context.contentResolver.openInputStream(uri)?.use { stream ->
-            BitmapFactory.decodeStream(stream, null, bounds)
-        } ?: error("تصویر انتخاب‌شده قابل خواندن نیست.")
-
-        val maxDim = 1280
-        var sampleSize = 1
-        while (bounds.outWidth / sampleSize > maxDim || bounds.outHeight / sampleSize > maxDim) {
-            sampleSize *= 2
-        }
-        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-        return context.contentResolver.openInputStream(uri)?.use { stream ->
-            BitmapFactory.decodeStream(stream, null, decodeOpts)
-        } ?: error("خطا در بارگذاری تصویر.")
+        return UriBitmapDecoder.decodeScaledBitmap(context, uri, maxDim = 1280)
     }
 
     fun resetFaultAnalysisState() {

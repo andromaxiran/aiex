@@ -338,4 +338,61 @@ class AuditAndLawsTest {
             dbFile.delete()
         }
     }
+
+    @Test
+    fun cameraPhotoUri_decodesAndRunsOfflineRockAndFaultAnalysis() {
+        val context: Context = ApplicationProvider.getApplicationContext()
+        val cacheDir = context.cacheDir.apply { if (!exists()) mkdirs() }
+        val photoFile = File(cacheDir, "rock_scan_regression.jpg")
+
+        // Write a real JPEG with contrasting diagonal band & layered background
+        val srcBmp = android.graphics.Bitmap.createBitmap(320, 240, android.graphics.Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(srcBmp)
+        canvas.drawColor(android.graphics.Color.rgb(165, 160, 148))
+        val linePaint = android.graphics.Paint().apply {
+            color = android.graphics.Color.rgb(45, 40, 38)
+            strokeWidth = 6f
+        }
+        canvas.drawLine(40f, 220f, 260f, 20f, linePaint)
+        FileOutputStream(photoFile).use { out ->
+            srcBmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, out)
+        }
+        srcBmp.recycle()
+
+        try {
+            val fileProviderUri = androidx.core.content.FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                photoFile
+            )
+            val decoded = com.example.util.UriBitmapDecoder.decodeScaledBitmap(
+                context = context,
+                uri = fileProviderUri,
+                maxDim = 1280
+            )
+            assertEquals(android.graphics.Bitmap.Config.ARGB_8888, decoded.config)
+            assertTrue(decoded.width > 0 && decoded.height > 0)
+
+            val rockResult = com.example.ai.OfflineRockVisionAnalyzer.analyzeOffline(
+                bitmap = decoded,
+                fieldClues = com.example.ai.RockFieldClues(),
+                fieldNotes = "",
+                catalogItems = emptyList()
+            )
+            assertTrue(rockResult.rockNameFa.isNotBlank())
+            assertTrue(rockResult.isOfflineResult)
+
+            val faultResult = com.example.ai.OfflineFaultOpenCvAnalyzer.analyzeOffline(
+                bitmap = decoded,
+                fieldClues = com.example.ai.FaultFieldClues(),
+                fieldNotes = ""
+            )
+            assertTrue(faultResult.faultNameFa.isNotBlank())
+            assertNotNull(faultResult.overlayBitmap)
+            assertTrue(faultResult.measuredDipDeg in 5f..90f)
+            decoded.recycle()
+        } finally {
+            photoFile.delete()
+        }
+    }
 }
