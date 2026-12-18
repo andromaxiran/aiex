@@ -13,11 +13,14 @@ import java.util.UUID
 import com.example.data.repository.GeoRepository
 import com.example.domain.calc.GeoCalculator
 import com.example.domain.model.*
+import com.example.export.KmlKmzImporter
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -62,6 +65,9 @@ class GeoViewModel(app: Application) : AndroidViewModel(app) {
     val trackElapsedMillis = MutableStateFlow(0L)
     private var trackTimerJob: Job? = null
     private var lastTrackTickMillis: Long = 0L
+
+    val pendingMapFocusPoint = MutableStateFlow<LatLonPoint?>(null)
+    val pendingMapStatusMessage = MutableStateFlow<String?>(null)
 
     val toolMode = MutableStateFlow(ToolMode.DRAW_LAYER)
     val selectedLayerId = MutableStateFlow<String?>(null)
@@ -510,6 +516,43 @@ class GeoViewModel(app: Application) : AndroidViewModel(app) {
                 onDone(true, "پروژه با موفقیت بازیابی شد.")
             }.onFailure {
                 onDone(false, "خطا در بازیابی: ${it.localizedMessage}")
+            }
+        }
+    }
+
+    fun consumePendingMapFocus() {
+        pendingMapFocusPoint.value = null
+    }
+
+    fun consumePendingMapStatus() {
+        pendingMapStatusMessage.value = null
+    }
+
+    fun importKmlOrKmzUri(
+        context: Context,
+        uri: Uri,
+        onDone: ((Boolean, String, LatLonPoint?) -> Unit)? = null
+    ) {
+        viewModelScope.launch {
+            runCatching {
+                val pid = _currentProjectId.value.takeIf { it > 0L } ?: repo.ensureDefaultSampleProject()
+                val imported = withContext(Dispatchers.IO) {
+                    KmlKmzImporter.readFeaturesFromUri(context, uri, pid)
+                }
+                imported.forEach { repo.upsertMapFeature(it) }
+                val firstPt = imported.firstOrNull()?.coordinates?.firstOrNull()
+                val msg = "${imported.size} عارضه از فایل KML/KMZ با موفقیت وارد نقشه شد."
+                pendingMapStatusMessage.value = msg
+                if (firstPt != null) {
+                    pendingMapFocusPoint.value = firstPt
+                }
+                msg to firstPt
+            }.onSuccess { (msg, firstPt) ->
+                onDone?.invoke(true, msg, firstPt)
+            }.onFailure { err ->
+                val msg = "خطا در باز کردن فایل KML/KMZ: ${err.localizedMessage ?: "فرمت نامعتبر"}"
+                pendingMapStatusMessage.value = msg
+                onDone?.invoke(false, msg, null)
             }
         }
     }

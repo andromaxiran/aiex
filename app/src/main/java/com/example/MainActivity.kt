@@ -1,12 +1,17 @@
 package com.example
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -14,6 +19,7 @@ import androidx.navigation.compose.rememberNavController
 import com.example.ui.screens.*
 import com.example.ui.theme.GeoLayerTheme
 import com.example.viewmodel.GeoViewModel
+import kotlinx.coroutines.flow.MutableStateFlow
 
 object Routes {
     const val HOME = "home"
@@ -31,14 +37,29 @@ object Routes {
 }
 
 class MainActivity : ComponentActivity() {
+
+    private val incomingFileUri = MutableStateFlow<Uri?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        captureIntentUri(intent)
+
         setContent {
             GeoLayerTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     val nav = rememberNavController()
                     val vm: GeoViewModel = viewModel()
+                    val pendingUri by incomingFileUri.collectAsStateWithLifecycle()
+
+                    LaunchedEffect(pendingUri) {
+                        val uri = pendingUri ?: return@LaunchedEffect
+                        incomingFileUri.value = null
+                        vm.importKmlOrKmzUri(this@MainActivity, uri)
+                        nav.navigate(Routes.FIELD_MAP) {
+                            launchSingleTop = true
+                        }
+                    }
 
                     NavHost(navController = nav, startDestination = Routes.HOME) {
                         composable(Routes.HOME) {
@@ -95,4 +116,19 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        captureIntentUri(intent)
+    }
+
+    private fun captureIntentUri(intent: Intent?) {
+        if (intent?.action == Intent.ACTION_VIEW) {
+            intent.data?.let { uri ->
+                incomingFileUri.value = uri
+            }
+        }
+    }
 }
+

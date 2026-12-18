@@ -1,6 +1,7 @@
 package com.example
 
 import android.content.Context
+import android.net.Uri
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.GeoLayerDatabase
@@ -8,6 +9,7 @@ import com.example.data.repository.GeoRepository
 import com.example.domain.calc.GeoCalculator
 import com.example.domain.model.*
 import com.example.export.GeoExporter
+import com.example.export.KmlKmzImporter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -136,7 +138,56 @@ class GeoLayerCoreTest {
 
         val geoJson = GeoExporter.exportFieldMapGeoJson(context, project, after)
         val kml = GeoExporter.exportFieldMapKml(context, project, after)
+        val kmz = GeoExporter.exportFieldMapKmz(context, project, after)
         assertTrue(geoJson.exists() && geoJson.readText().contains("FeatureCollection") && geoJson.readText().contains("TRACK"))
         assertTrue(kml.exists() && kml.readText().contains("<kml") && kml.readText().contains("ترک پیمایش صحرایی"))
+        assertTrue(kmz.exists() && kmz.length() > 0L)
+
+        val importedFromKml = KmlKmzImporter.readFeaturesFromUri(context, Uri.fromFile(kml), pid)
+        val importedFromKmz = KmlKmzImporter.readFeaturesFromUri(context, Uri.fromFile(kmz), pid)
+        assertEquals(4, importedFromKml.size)
+        assertEquals(4, importedFromKmz.size)
+        assertTrue(importedFromKmz.any { it.type == MapFeatureType.POINT && it.name == "رخنمون معدنی نمونه" })
+        assertTrue(importedFromKmz.any { it.type == MapFeatureType.POLYGON && it.coordinates.size == 4 })
+    }
+
+    @Test
+    fun `kml parser handles gxTrack cdata and kml colors`() {
+        val sampleKml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <kml xmlns="http://www.opengis.net/kml/2.2" xmlns:gx="http://www.google.com/kml/ext/2.2">
+              <Document>
+                <Style id="zoneStyle">
+                  <PolyStyle><color>8000ff00</color></PolyStyle>
+                </Style>
+                <Placemark>
+                  <name>تراک صحرایی</name>
+                  <description><![CDATA[<b>برداشت مسیر</b><br/>روز اول]]></description>
+                  <gx:Track>
+                    <gx:coord>55.8685 29.9465 2140</gx:coord>
+                    <gx:coord>55.8695 29.9475 2145</gx:coord>
+                  </gx:Track>
+                </Placemark>
+                <Placemark>
+                  <name>زون سبز</name>
+                  <styleUrl>#zoneStyle</styleUrl>
+                  <Polygon>
+                    <outerBoundaryIs><LinearRing><coordinates>
+                      55.86,29.94,0 55.87,29.94,0 55.87,29.95,0 55.86,29.94,0
+                    </coordinates></LinearRing></outerBoundaryIs>
+                  </Polygon>
+                </Placemark>
+              </Document>
+            </kml>
+        """.trimIndent()
+
+        val parsed = KmlKmzImporter.parseKmlString(sampleKml, 1L)
+        assertEquals(2, parsed.size)
+        assertEquals(MapFeatureType.TRACK, parsed[0].type)
+        assertEquals(2, parsed[0].coordinates.size)
+        assertTrue(parsed[0].notes.contains("برداشت مسیر"))
+        assertEquals(MapFeatureType.POLYGON, parsed[1].type)
+        assertEquals(3, parsed[1].coordinates.size)
+        assertEquals(0xFF00FF00L, parsed[1].colorHex)
     }
 }

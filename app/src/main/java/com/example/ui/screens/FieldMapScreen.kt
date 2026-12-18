@@ -189,6 +189,8 @@ fun FieldMapScreen(
     val isTrackPaused by vm.isTrackPaused.collectAsStateWithLifecycle()
     val trackPoints by vm.trackPoints.collectAsStateWithLifecycle()
     val trackElapsedMillis by vm.trackElapsedMillis.collectAsStateWithLifecycle()
+    val pendingFocusPoint by vm.pendingMapFocusPoint.collectAsStateWithLifecycle()
+    val pendingStatusMsg by vm.pendingMapStatusMessage.collectAsStateWithLifecycle()
 
     var baseMap by remember { mutableStateOf(BaseMapStyle.HYBRID) }
     var drawMode by remember { mutableStateOf(MapDrawMode.VIEW) }
@@ -273,6 +275,35 @@ fun FieldMapScreen(
                     webViewRef?.evaluateJavascript("panToPoint(${firstPt.lat}, ${firstPt.lon}, 15);", null)
                 }
                 hasAutoFocused = true
+            }
+        }
+    }
+
+    LaunchedEffect(mapReady, pendingFocusPoint) {
+        val pt = pendingFocusPoint ?: return@LaunchedEffect
+        if (mapReady) {
+            hasAutoFocused = true
+            webViewRef?.evaluateJavascript("panToPoint(${pt.lat}, ${pt.lon}, 14);", null)
+            vm.consumePendingMapFocus()
+        }
+    }
+
+    LaunchedEffect(pendingStatusMsg) {
+        val msg = pendingStatusMsg ?: return@LaunchedEffect
+        statusMessage = msg
+        vm.consumePendingMapStatus()
+    }
+
+    val kmlKmzLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            vm.importKmlOrKmzUri(context, uri) { ok, msg, firstPt ->
+                statusMessage = msg
+                if (ok && firstPt != null && mapReady) {
+                    webViewRef?.evaluateJavascript("panToPoint(${firstPt.lat}, ${firstPt.lon}, 14);", null)
+                    vm.consumePendingMapFocus()
+                }
             }
         }
     }
@@ -426,6 +457,12 @@ fun FieldMapScreen(
                 title = { Text("نقشه ماهواره‌ای و ترسیم") },
                 actions = {
                     IconButton(
+                        onClick = { kmlKmzLauncher.launch(arrayOf("*/*")) },
+                        modifier = Modifier.testTag("map_import_button")
+                    ) {
+                        Icon(Icons.Default.FileOpen, contentDescription = "ورود فایل KML و KMZ")
+                    }
+                    IconButton(
                         onClick = { showCoordDialog = true },
                         modifier = Modifier.testTag("map_goto_coords_button")
                     ) {
@@ -435,7 +472,7 @@ fun FieldMapScreen(
                         onClick = { showExportDialog = true },
                         modifier = Modifier.testTag("map_export_button")
                     ) {
-                        Icon(Icons.Default.Share, contentDescription = "خروجی GeoJSON و KML")
+                        Icon(Icons.Default.Share, contentDescription = "خروجی و اشتراک‌گذاری")
                     }
                     IconButton(
                         onClick = { showFeaturesSheet = true },
@@ -1112,12 +1149,26 @@ fun FieldMapScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        "عوارض ثبت‌شده (نقاط، خطوط و چندضلعی‌ها) با فرمت استاندارد قابل باز شدن در AlpineQuest، QGIS و Google Earth ذخیره و اشتراک‌گذاری می‌شوند.",
+                        "عوارض ثبت‌شده (نقاط، خطوط، چندضلعی‌ها و ترک‌ها) با فرمت استاندارد در نرم‌افزارهای GIS و Google Earth قابل استفاده هستند.",
                         style = MaterialTheme.typography.bodySmall
                     )
                     Button(
                         onClick = {
                             val proj = project ?: return@Button
+                            val file = GeoExporter.exportFieldMapKmz(context, proj, features)
+                            GeoExporter.shareFile(context, file, "application/vnd.google-earth.kmz")
+                            showExportDialog = false
+                        },
+                        enabled = features.isNotEmpty() && project != null,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.FolderZip, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("خروجی KMZ (فشرده)")
+                    }
+                    FilledTonalButton(
+                        onClick = {
+                            val proj = project ?: return@FilledTonalButton
                             val file = GeoExporter.exportFieldMapKml(context, proj, features)
                             GeoExporter.shareFile(context, file, "application/vnd.google-earth.kml+xml")
                             showExportDialog = false
@@ -1127,7 +1178,7 @@ fun FieldMapScreen(
                     ) {
                         Icon(Icons.Default.Public, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
-                        Text("خروجی KML (سازگار با AlpineQuest)")
+                        Text("خروجی KML (استاندارد)")
                     }
                     OutlinedButton(
                         onClick = {
@@ -1161,11 +1212,28 @@ fun FieldMapScreen(
                     .padding(bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text(
-                    "عوارض ذخیره‌شده روی نقشه (${features.size})",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "عوارض ذخیره‌شده روی نقشه (${features.size})",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    FilledTonalButton(
+                        onClick = {
+                            showFeaturesSheet = false
+                            kmlKmzLauncher.launch(arrayOf("*/*"))
+                        },
+                        modifier = Modifier.testTag("sheet_import_kml_kmz_button")
+                    ) {
+                        Icon(Icons.Default.FileOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("ورود KML/KMZ")
+                    }
+                }
                 if (features.isEmpty()) {
                     Text(
                         "هنوز نقطه، خط یا چندضلعی ثبت نشده است. یکی از ابزارهای پایین نقشه را انتخاب کنید.",

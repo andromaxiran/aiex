@@ -15,6 +15,8 @@ import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 object GeoExporter {
 
@@ -438,6 +440,30 @@ object GeoExporter {
         project: ProjectEntity,
         features: List<FieldMapFeature>
     ): File {
+        val file = File(exportDir(context), "ZaminLayeh_Map_${project.id}_${timestamp()}.kml")
+        file.writeText(buildKmlString(project, features), Charsets.UTF_8)
+        return file
+    }
+
+    fun exportFieldMapKmz(
+        context: Context,
+        project: ProjectEntity,
+        features: List<FieldMapFeature>
+    ): File {
+        val file = File(exportDir(context), "ZaminLayeh_Map_${project.id}_${timestamp()}.kmz")
+        val kmlBytes = buildKmlString(project, features).toByteArray(Charsets.UTF_8)
+        ZipOutputStream(FileOutputStream(file)).use { zos ->
+            zos.putNextEntry(ZipEntry("doc.kml"))
+            zos.write(kmlBytes)
+            zos.closeEntry()
+        }
+        return file
+    }
+
+    private fun buildKmlString(
+        project: ProjectEntity,
+        features: List<FieldMapFeature>
+    ): String {
         val sb = StringBuilder()
         sb.append("""<?xml version="1.0" encoding="UTF-8"?>""").append("\n")
         sb.append("""<kml xmlns="http://www.opengis.net/kml/2.2">""").append("\n")
@@ -465,9 +491,7 @@ object GeoExporter {
             sb.append("    </Placemark>\n")
         }
         sb.append("  </Document>\n</kml>\n")
-        val file = File(exportDir(context), "ZaminLayeh_Map_${project.id}_${timestamp()}.kml")
-        file.writeText(sb.toString(), Charsets.UTF_8)
-        return file
+        return sb.toString()
     }
 
     fun shareFile(context: Context, file: File, mimeType: String) {
