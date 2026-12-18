@@ -450,6 +450,58 @@ object GeoExporter {
         return file
     }
 
+    fun exportRoadAlignmentKml(
+        context: Context,
+        project: ProjectEntity,
+        result: com.example.domain.calc.RoadAlignmentResult,
+        routeName: String
+    ): File {
+        val safeName = routeName.ifBlank { "مسیر بهینه راهسازی" }
+        val file = File(exportDir(context), "ZaminLayeh_Road_${project.id}_${sanitizeFileName(safeName)}_${timestamp()}.kml")
+        val sb = StringBuilder()
+        sb.append("""<?xml version="1.0" encoding="UTF-8"?>""").append("\n")
+        sb.append("""<kml xmlns="http://www.opengis.net/kml/2.2">""").append("\n")
+        sb.append("  <Document>\n")
+        sb.append("    <name>${escapeXml(safeName)} - ${escapeXml(project.name)}</name>\n")
+        sb.append(
+            """    <Style id="roadRouteStyle"><LineStyle><color>ff0098ff</color><width>5</width></LineStyle></Style>"""
+        ).append("\n")
+
+        if (result.pathPoints.isNotEmpty()) {
+            val startPt = result.pathPoints.first()
+            val endPt = result.pathPoints.last()
+            sb.append("    <Placemark>\n")
+            sb.append("      <name>نقطه شروع (A)</name>\n")
+            sb.append("      <description>ارتفاع DEM: ${"%.1f".format(startPt.elevationM)} متر</description>\n")
+            sb.append("      <Point><coordinates>${startPt.lon},${startPt.lat},${startPt.elevationM}</coordinates></Point>\n")
+            sb.append("    </Placemark>\n")
+
+            sb.append("    <Placemark>\n")
+            sb.append("      <name>نقطه مقصد (B)</name>\n")
+            sb.append("      <description>ارتفاع DEM: ${"%.1f".format(endPt.elevationM)} متر</description>\n")
+            sb.append("      <Point><coordinates>${endPt.lon},${endPt.lat},${endPt.elevationM}</coordinates></Point>\n")
+            sb.append("    </Placemark>\n")
+
+            sb.append("    <Placemark>\n")
+            sb.append("      <name>${escapeXml(safeName)}</name>\n")
+            sb.append("      <styleUrl>#roadRouteStyle</styleUrl>\n")
+            sb.append("      <description>${escapeXml(result.aiEngineeringSummaryFa)}</description>\n")
+            sb.append("      <LineString>\n")
+            sb.append("        <tessellate>1</tessellate>\n")
+            sb.append("        <altitudeMode>clampToGround</altitudeMode>\n")
+            sb.append("        <coordinates>")
+            result.pathPoints.forEach { p ->
+                sb.append("${p.lon},${p.lat},${"%.1f".format(Locale.US, p.elevationM)} ")
+            }
+            sb.append("</coordinates>\n")
+            sb.append("      </LineString>\n")
+            sb.append("    </Placemark>\n")
+        }
+        sb.append("  </Document>\n</kml>\n")
+        file.writeText(sb.toString(), Charsets.UTF_8)
+        return file
+    }
+
     fun exportFieldMapKmz(
         context: Context,
         project: ProjectEntity,

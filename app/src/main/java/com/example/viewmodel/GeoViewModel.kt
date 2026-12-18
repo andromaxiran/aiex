@@ -8,6 +8,11 @@ import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.ai.FaultAnalysisResult
+import com.example.ai.FaultAnalysisUiState
+import com.example.ai.FaultFieldClues
+import com.example.ai.FaultOnlineAnalysisService
+import com.example.ai.OfflineFaultOpenCvAnalyzer
 import com.example.ai.OfflineRockProfile
 import com.example.ai.OfflineRockVisionAnalyzer
 import com.example.ai.RockAnalysisResult
@@ -22,8 +27,14 @@ import java.io.File
 import java.io.FileOutputStream
 import java.util.UUID
 import com.example.data.repository.GeoRepository
+import com.example.domain.calc.DemGrid
+import com.example.domain.calc.DemTerrainParser
 import com.example.domain.calc.GeoCalculator
+import com.example.domain.calc.OfflineRoadAlignmentEngine
+import com.example.domain.calc.RoadAlignmentResult
+import com.example.domain.calc.RoadDesignConfig
 import com.example.domain.model.*
+import com.example.export.GeoExporter
 import com.example.export.KmlKmzImporter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -86,6 +97,22 @@ class GeoViewModel(app: Application) : AndroidViewModel(app) {
     private val _rockAnalysisState = MutableStateFlow<RockAnalysisUiState>(RockAnalysisUiState.Idle)
     val rockAnalysisState: StateFlow<RockAnalysisUiState> = _rockAnalysisState.asStateFlow()
 
+    private val faultOnlineService = FaultOnlineAnalysisService()
+    private val _faultAnalysisState = MutableStateFlow<FaultAnalysisUiState>(FaultAnalysisUiState.Idle)
+    val faultAnalysisState: StateFlow<FaultAnalysisUiState> = _faultAnalysisState.asStateFlow()
+
+    private val _demGrid = MutableStateFlow<DemGrid?>(null)
+    val demGrid: StateFlow<DemGrid?> = _demGrid.asStateFlow()
+
+    private val _roadAlignmentResult = MutableStateFlow<RoadAlignmentResult?>(null)
+    val roadAlignmentResult: StateFlow<RoadAlignmentResult?> = _roadAlignmentResult.asStateFlow()
+
+    private val _roadComputing = MutableStateFlow(false)
+    val roadComputing: StateFlow<Boolean> = _roadComputing.asStateFlow()
+
+    private val _roadErrorMessage = MutableStateFlow<String?>(null)
+    val roadErrorMessage: StateFlow<String?> = _roadErrorMessage.asStateFlow()
+
     val toolMode = MutableStateFlow(ToolMode.DRAW_LAYER)
     val selectedLayerId = MutableStateFlow<String?>(null)
     val activeRockName = MutableStateFlow("سنگ آهک")
@@ -95,6 +122,7 @@ class GeoViewModel(app: Application) : AndroidViewModel(app) {
     val activeStrikeDeg = MutableStateFlow(90f)
     val activeThicknessM = MutableStateFlow(35f)
     val activeTopDepthM = MutableStateFlow(0f)
+    val activeFaultKind = MutableStateFlow(StructureKind.NORMAL_FAULT)
 
     private val undoStack = ArrayDeque<SectionSnapshot>()
     private val redoStack = ArrayDeque<SectionSnapshot>()
@@ -212,15 +240,16 @@ class GeoViewModel(app: Application) : AndroidViewModel(app) {
 
     fun addStructureFromPoints(points: List<GeoPoint2D>, kind: StructureKind) {
         pushSnapshot()
-        val color = when (kind) {
+        val effectiveKind = if (kind == StructureKind.NORMAL_FAULT) activeFaultKind.value else kind
+        val color = when (effectiveKind) {
             StructureKind.NORMAL_FAULT, StructureKind.REVERSE_FAULT, StructureKind.STRIKE_SLIP_FAULT -> 0xFFD32F2F
             StructureKind.ANTICLINE, StructureKind.SYNCLINE -> 0xFF1565C0
             StructureKind.ALTERATION_ZONE -> 0xFFAB47BC
             StructureKind.MINERALIZATION_ZONE -> 0xFFFFB300
         }
         val st = GeoStructureItem(
-            name = "${kind.titleFa} ${_structures.value.size + 1}",
-            kind = kind,
+            name = "${effectiveKind.titleFa} ${_structures.value.size + 1}",
+            kind = effectiveKind,
             colorHex = color,
             dipAngleDeg = activeDipDeg.value,
             points = points
@@ -915,5 +944,358 @@ class GeoViewModel(app: Application) : AndroidViewModel(app) {
         return context.contentResolver.openInputStream(uri)?.use { stream ->
             BitmapFactory.decodeStream(stream, null, decodeOpts)
         } ?: error("خطا در بارگذاری تصویر.")
+    }
+
+    fun resetFaultAnalysisState() {
+        _faultAnalysisState.value = FaultAnalysisUiState.Idle
+    }
+
+    fun analyzeFaultOffline(
+        context: Context,
+        uri: Uri?,
+        fieldClues: FaultFieldClues,
+        fieldNotes: String
+    ) {
+        viewModelScope.launch {
+            _faultAnalysisState.value = FaultAnalysisUiState.Loading
+            var scaledBitmap: Bitmap? = null
+            try {
+                if (uri != null) {
+                    scaledBitmap = withContext(Dispatchers.IO) {
+                        decodeScaledBitmapForAi(context, uri)
+                    }
+                }
+                val result = withContext(Dispatchers.Default) {
+                    OfflineFaultOpenCvAnalyzer.analyzeOffline(
+                        bitmap = scaledBitmap,
+                        fieldClues = fieldClues,
+                        fieldNotes = fieldNotes
+                    )
+                }
+                _faultAnalysisState.value = FaultAnalysisUiState.Success(result)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("GeoViewModel", "Offline fault OpenCV analysis failed", e)
+                _faultAnalysisState.value = FaultAnalysisUiState.Error(
+                    e.localizedMessage ?: "خطا در پردازش آفلاین OpenCV تصویر گسل."
+                )
+            } finally {
+                scaledBitmap?.recycle()
+            }
+        }
+    }
+
+    fun analyzeFaultOnline(
+        context: Context,
+        uri: Uri,
+        fieldNotes: String,
+        fieldClues: FaultFieldClues = FaultFieldClues()
+    ) {
+        viewModelScope.launch {
+            _faultAnalysisState.value = FaultAnalysisUiState.Loading
+            var scaledBitmap: Bitmap? = null
+            var overlayPreview: Bitmap? = null
+            try {
+                scaledBitmap = withContext(Dispatchers.IO) {
+                    decodeScaledBitmapForAi(context, uri)
+                }
+                overlayPreview = withContext(Dispatchers.Default) {
+                    OfflineFaultOpenCvAnalyzer.analyzeOffline(
+                        bitmap = scaledBitmap,
+                        fieldClues = fieldClues,
+                        fieldNotes = fieldNotes
+                    ).overlayBitmap
+                }
+                val result = faultOnlineService.identifyFault(
+                    bitmap = scaledBitmap,
+                    fieldNotes = fieldNotes,
+                    fieldClues = fieldClues,
+                    overlayBitmap = overlayPreview
+                )
+                overlayPreview = null
+                _faultAnalysisState.value = FaultAnalysisUiState.Success(result)
+            } catch (e: TimeoutCancellationException) {
+                Log.e("GeoViewModel", "Online fault analysis timed out", e)
+                _faultAnalysisState.value = FaultAnalysisUiState.Error(
+                    "زمان تحلیل آنلاین به پایان رسید. از دکمه «تحلیل آفلاین با OpenCV» بدون نیاز به اینترنت استفاده کنید."
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("GeoViewModel", "Online fault analysis failed", e)
+                _faultAnalysisState.value = FaultAnalysisUiState.Error(
+                    e.localizedMessage ?: "خطا در سرویس آنلاین. از تحلیل آفلاین OpenCV استفاده کنید."
+                )
+            } finally {
+                overlayPreview?.recycle()
+                scaledBitmap?.recycle()
+            }
+        }
+    }
+
+    fun applyIdentifiedFaultToEditor(result: FaultAnalysisResult) {
+        toolMode.value = ToolMode.DRAW_FAULT
+        activeDipDeg.value = result.measuredDipDeg
+        activeFaultKind.value = result.structureKind
+    }
+
+    fun saveFaultIdentificationToMap(
+        context: Context,
+        result: FaultAnalysisResult,
+        pointName: String,
+        lat: Double,
+        lon: Double,
+        altitudeM: Double?,
+        notes: String,
+        attachPhotoUri: Uri?,
+        focusOnMap: Boolean = true,
+        onDone: (Boolean, String) -> Unit
+    ) {
+        viewModelScope.launch {
+            runCatching {
+                val pid = _currentProjectId.value.takeIf { it > 0L } ?: repo.ensureDefaultSampleProject()
+                val photoList = if (attachPhotoUri != null) {
+                    val savedPath = withContext(Dispatchers.IO) {
+                        saveScaledPhotoToInternal(context, attachPhotoUri)
+                    }
+                    listOf(savedPath)
+                } else {
+                    emptyList()
+                }
+                val finalNotes = buildString {
+                    append("${result.faultNameFa} (${result.faultNameEn})")
+                    append("\nرژیم تکتونیکی: ${result.tectonicRegimeFa}")
+                    append("\nشیب برآوردی صفحه گسل: ${"%.0f".format(result.measuredDipDeg)} درجه")
+                    altitudeM?.let { append("\nارتفاع: ${"%.0f".format(it)} متر") }
+                    if (result.displacementSummary.isNotBlank()) {
+                        append("\n${result.displacementSummary}")
+                    }
+                    if (notes.isNotBlank()) {
+                        append("\n$notes")
+                    }
+                }
+                val pt = LatLonPoint(lat, lon)
+                repo.upsertMapFeature(
+                    FieldMapFeature(
+                        projectId = pid,
+                        name = pointName.ifBlank { result.faultNameFa },
+                        type = MapFeatureType.POINT,
+                        colorHex = result.colorHex,
+                        coordinates = listOf(pt),
+                        notes = finalNotes,
+                        photoPaths = photoList
+                    )
+                )
+                if (focusOnMap) {
+                    pendingMapFocusPoint.value = pt
+                    pendingMapStatusMessage.value = "موقعیت گسل «${pointName.ifBlank { result.faultNameFa }}» روی نقشه ثبت شد."
+                }
+            }.onSuccess {
+                onDone(true, "موقعیت گسل با موفقیت روی نقشه ثبت شد.")
+            }.onFailure { err ->
+                onDone(false, "خطا در ثبت موقعیت گسل روی نقشه: ${err.localizedMessage ?: "ناموفق"}")
+            }
+        }
+    }
+
+    fun ensureCorridorDem(
+        start: LatLonPoint,
+        end: LatLonPoint,
+        forceRegenerate: Boolean = false
+    ) {
+        val current = _demGrid.value
+        if (!forceRegenerate && current != null && current.containsPoint(start) && current.containsPoint(end)) {
+            return
+        }
+        if (!forceRegenerate && current?.isRealImportedDem == true) {
+            return
+        }
+        val generated = DemTerrainParser.generateCorridorTerrainDem(
+            start = start,
+            end = end,
+            clinoMeasurements = clinoMeasurements.value,
+            mapFeatures = mapFeatures.value
+        )
+        _demGrid.value = generated
+        _roadErrorMessage.value = null
+    }
+
+    fun resetToCorridorTerrainDem(start: LatLonPoint, end: LatLonPoint) {
+        _demGrid.value = DemTerrainParser.generateCorridorTerrainDem(
+            start = start,
+            end = end,
+            clinoMeasurements = clinoMeasurements.value,
+            mapFeatures = mapFeatures.value
+        )
+        _roadAlignmentResult.value = null
+        _roadErrorMessage.value = null
+    }
+
+    fun importDemFromUri(
+        context: Context,
+        uri: Uri,
+        fileName: String,
+        focusStart: LatLonPoint?,
+        focusEnd: LatLonPoint?,
+        onLoaded: (Boolean, String, DemGrid?) -> Unit
+    ) {
+        viewModelScope.launch {
+            _roadComputing.value = true
+            _roadErrorMessage.value = null
+            runCatching {
+                val bytes = withContext(Dispatchers.IO) {
+                    context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                        ?: error("فایل DEM قابل خواندن نیست.")
+                }
+                val refLon = focusStart?.lon ?: mapFeatures.value.firstOrNull()?.coordinates?.firstOrNull()?.lon ?: 55.87
+                withContext(Dispatchers.Default) {
+                    DemTerrainParser.parseDemBytes(
+                        bytes = bytes,
+                        fileName = fileName,
+                        referenceCenterLon = refLon,
+                        focusStart = focusStart,
+                        focusEnd = focusEnd
+                    )
+                }
+            }.onSuccess { grid ->
+                _roadComputing.value = false
+                _demGrid.value = grid
+                _roadAlignmentResult.value = null
+                onLoaded(true, "مدل DEM (${grid.sourceLabel}) با ابعاد ${grid.cols}×${grid.rows} بارگذاری شد.", grid)
+            }.onFailure { err ->
+                _roadComputing.value = false
+                val msg = err.localizedMessage ?: "فرمت فایل DEM پشتیبانی نشد (.asc، .hgt، .csv/.xyz یا GeoTIFF بدون فشرده‌سازی)."
+                _roadErrorMessage.value = msg
+                onLoaded(false, msg, null)
+            }
+        }
+    }
+
+    fun computeRoadAlignment(
+        start: LatLonPoint,
+        end: LatLonPoint,
+        config: RoadDesignConfig
+    ) {
+        viewModelScope.launch {
+            _roadComputing.value = true
+            _roadErrorMessage.value = null
+            runCatching {
+                val currentDem = _demGrid.value
+                val activeDem = if (currentDem == null || (!currentDem.isRealImportedDem && (!currentDem.containsPoint(start) || !currentDem.containsPoint(end)))) {
+                    DemTerrainParser.generateCorridorTerrainDem(
+                        start = start,
+                        end = end,
+                        clinoMeasurements = clinoMeasurements.value,
+                        mapFeatures = mapFeatures.value
+                    ).also { _demGrid.value = it }
+                } else {
+                    currentDem
+                }
+                withContext(Dispatchers.Default) {
+                    OfflineRoadAlignmentEngine.optimizeAlignment(
+                        dem = activeDem,
+                        start = start,
+                        end = end,
+                        config = config,
+                        mapFeatures = mapFeatures.value
+                    )
+                }
+            }.onSuccess { res ->
+                _roadComputing.value = false
+                _roadAlignmentResult.value = res
+            }.onFailure { err ->
+                _roadComputing.value = false
+                _roadErrorMessage.value = err.localizedMessage ?: "خطا در محاسبه مسیر راهسازی."
+            }
+        }
+    }
+
+    fun saveRoadAlignmentToMap(
+        routeName: String,
+        result: RoadAlignmentResult,
+        focusOnMap: Boolean = true,
+        onDone: (Boolean, String) -> Unit
+    ) {
+        viewModelScope.launch {
+            runCatching {
+                val pid = _currentProjectId.value.takeIf { it > 0L } ?: repo.ensureDefaultSampleProject()
+                val latLons = result.pathPoints.map { LatLonPoint(it.lat, it.lon) }
+                require(latLons.size >= 2) { "مسیر معتبر برای ثبت روی نقشه وجود ندارد." }
+                val cleanName = routeName.ifBlank { "مسیر بهینه راهسازی" }
+                val notes = buildString {
+                    append(result.aiEngineeringSummaryFa)
+                    append("\nحداکثر شیب: ${"%.1f".format(result.maxGradePercent)}% | شیب میانگین: ${"%.1f".format(result.avgGradePercent)}%")
+                    append("\nحجم تقریبی عملیات خاکی: ${"%.0f".format(result.estimatedEarthworkM3)} مترمکعب")
+                    if (result.aiRecommendationsFa.isNotEmpty()) {
+                        append("\nتوصیه AI: ${result.aiRecommendationsFa.first()}")
+                    }
+                }
+                repo.upsertMapFeature(
+                    FieldMapFeature(
+                        projectId = pid,
+                        name = "$cleanName (شروع A)",
+                        type = MapFeatureType.POINT,
+                        colorHex = 0xFF2E7D32L,
+                        coordinates = listOf(latLons.first()),
+                        notes = "شروع مسیر راهسازی • ارتفاع ${"%.0f".format(result.pathPoints.first().elevationM)} متر"
+                    )
+                )
+                repo.upsertMapFeature(
+                    FieldMapFeature(
+                        projectId = pid,
+                        name = "$cleanName (مقصد B)",
+                        type = MapFeatureType.POINT,
+                        colorHex = 0xFFC62828L,
+                        coordinates = listOf(latLons.last()),
+                        notes = "مقصد مسیر راهسازی • ارتفاع ${"%.0f".format(result.pathPoints.last().elevationM)} متر"
+                    )
+                )
+                repo.upsertMapFeature(
+                    FieldMapFeature(
+                        projectId = pid,
+                        name = cleanName,
+                        type = MapFeatureType.POLYLINE,
+                        colorHex = 0xFFFF6F00L,
+                        coordinates = latLons,
+                        notes = notes
+                    )
+                )
+                if (focusOnMap) {
+                    val mid = latLons[latLons.size / 2]
+                    pendingMapFocusPoint.value = mid
+                    pendingMapStatusMessage.value = "مسیر بهینه «$cleanName» با طول ${"%.0f".format(result.totalLength3DM)} متر روی نقشه ثبت شد."
+                }
+            }.onSuccess {
+                onDone(true, "مسیر راهسازی روی نقشه ثبت شد.")
+            }.onFailure { err ->
+                onDone(false, "خطا در ثبت مسیر روی نقشه: ${err.localizedMessage ?: "ناموفق"}")
+            }
+        }
+    }
+
+    fun exportRoadAlignmentKml(
+        context: Context,
+        routeName: String,
+        result: RoadAlignmentResult,
+        shareAfterSave: Boolean,
+        onDone: (Boolean, String) -> Unit
+    ) {
+        viewModelScope.launch {
+            runCatching {
+                val proj = currentProject.value ?: ProjectEntity(name = "زمین‌لایه", regionName = "کریدور", description = "")
+                val file = withContext(Dispatchers.IO) {
+                    GeoExporter.exportRoadAlignmentKml(context, proj, result, routeName)
+                }
+                if (shareAfterSave) {
+                    GeoExporter.shareFile(context, file, "application/vnd.google-earth.kml+xml")
+                }
+                file
+            }.onSuccess { file ->
+                onDone(true, "فایل KML مسیر آماده شد: ${file.name}")
+            }.onFailure { err ->
+                onDone(false, "خطا در ایجاد فایل KML: ${err.localizedMessage ?: "ناموفق"}")
+            }
+        }
     }
 }

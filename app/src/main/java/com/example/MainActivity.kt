@@ -35,6 +35,8 @@ object Routes {
     const val CLINO = "clino"
     const val FIELD_MAP = "field_map"
     const val ROCK_ID = "rock_id"
+    const val FAULT_ID = "fault_id"
+    const val ROAD_ROUTING = "road_routing"
     const val ABOUT = "about"
 }
 
@@ -90,7 +92,11 @@ class MainActivity : ComponentActivity() {
                             BoreholeScreen(vm = vm, onBack = { nav.popBackStack() })
                         }
                         composable(Routes.VIEWER_3D) {
-                            Viewer3DScreen(vm = vm, onBack = { nav.popBackStack() })
+                            Viewer3DScreen(
+                                vm = vm,
+                                onBack = { nav.popBackStack() },
+                                onOpenBoreholes = { nav.navigate(Routes.BOREHOLES) }
+                            )
                         }
                         composable(Routes.EXPORT) {
                             ExportScreen(vm = vm, onBack = { nav.popBackStack() })
@@ -121,6 +127,29 @@ class MainActivity : ComponentActivity() {
                                 vm = vm,
                                 onBack = { nav.popBackStack() },
                                 onOpenEditor = { nav.navigate(Routes.EDITOR) },
+                                onOpenMap = {
+                                    nav.navigate(Routes.FIELD_MAP) {
+                                        launchSingleTop = true
+                                    }
+                                }
+                            )
+                        }
+                        composable(Routes.FAULT_ID) {
+                            FaultIdentifierScreen(
+                                vm = vm,
+                                onBack = { nav.popBackStack() },
+                                onOpenEditor = { nav.navigate(Routes.EDITOR) },
+                                onOpenMap = {
+                                    nav.navigate(Routes.FIELD_MAP) {
+                                        launchSingleTop = true
+                                    }
+                                }
+                            )
+                        }
+                        composable(Routes.ROAD_ROUTING) {
+                            RoadRoutingScreen(
+                                vm = vm,
+                                onBack = { nav.popBackStack() },
                                 onOpenMap = {
                                     nav.navigate(Routes.FIELD_MAP) {
                                         launchSingleTop = true

@@ -87,6 +87,12 @@ fun HomeScreen(
         HomeMenuItem("menu_rock_id", "تشخیص نوع سنگ", "دوربین، پردازش آفلاین و راهنمای صحرایی", Icons.Default.CameraAlt, Color(0xFF00796B)) {
             onNavigate(Routes.ROCK_ID)
         },
+        HomeMenuItem("menu_fault_id", "تشخیص نوع گسل", "دوربین، OpenCV آفلاین و راهنمای گسل", Icons.Default.FlashOn, Color(0xFFC62828)) {
+            onNavigate(Routes.FAULT_ID)
+        },
+        HomeMenuItem("menu_road_routing", "طراحی مسیر راهسازی", "مسیر بهینه روی DEM، هوش مصنوعی و KML", Icons.Default.Route, Color(0xFF0277BD)) {
+            onNavigate(Routes.ROAD_ROUTING)
+        },
         HomeMenuItem("menu_about", "درباره زمین‌لایه", "مشخصات نرم‌افزار و سازنده", Icons.Default.Info, Color(0xFF37474F)) {
             onNavigate(Routes.ABOUT)
         }

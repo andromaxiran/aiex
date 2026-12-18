@@ -10,6 +10,7 @@ import android.view.ScaleGestureDetector
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
+import com.example.domain.calc.OreBlock3D
 import com.example.domain.model.*
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -27,20 +28,22 @@ fun Geo3DViewer(
     layers: List<GeoLayerItem>,
     structures: List<GeoStructureItem>,
     boreholes: List<BoreholeData>,
+    oreBlocks: List<OreBlock3D> = emptyList(),
     showLayers: Boolean = true,
     showFaults: Boolean = true,
     showBoreholes: Boolean = true,
+    showOreBody: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     AndroidView(
         modifier = modifier,
         factory = { ctx ->
             Geo3DGLSurfaceView(ctx).apply {
-                updateSceneData(layers, structures, boreholes, showLayers, showFaults, showBoreholes)
+                updateSceneData(layers, structures, boreholes, oreBlocks, showLayers, showFaults, showBoreholes, showOreBody)
             }
         },
         update = { view ->
-            view.updateSceneData(layers, structures, boreholes, showLayers, showFaults, showBoreholes)
+            view.updateSceneData(layers, structures, boreholes, oreBlocks, showLayers, showFaults, showBoreholes, showOreBody)
         }
     )
 }
@@ -72,12 +75,14 @@ class Geo3DGLSurfaceView(context: Context) : GLSurfaceView(context) {
         layers: List<GeoLayerItem>,
         structures: List<GeoStructureItem>,
         boreholes: List<BoreholeData>,
+        oreBlocks: List<OreBlock3D>,
         showLayers: Boolean,
         showFaults: Boolean,
-        showBoreholes: Boolean
+        showBoreholes: Boolean,
+        showOreBody: Boolean
     ) {
         queueEvent {
-            renderer.setData(layers, structures, boreholes, showLayers, showFaults, showBoreholes)
+            renderer.setData(layers, structures, boreholes, oreBlocks, showLayers, showFaults, showBoreholes, showOreBody)
         }
         requestRender()
     }
@@ -113,9 +118,11 @@ private class Geo3DRenderer : GLSurfaceView.Renderer {
     private var layers: List<GeoLayerItem> = emptyList()
     private var structures: List<GeoStructureItem> = emptyList()
     private var boreholes: List<BoreholeData> = emptyList()
+    private var oreBlocks: List<OreBlock3D> = emptyList()
     private var showLayers = true
     private var showFaults = true
     private var showBoreholes = true
+    private var showOreBody = false
 
     private var program = 0
     private val projMatrix = FloatArray(16)
@@ -127,16 +134,20 @@ private class Geo3DRenderer : GLSurfaceView.Renderer {
         l: List<GeoLayerItem>,
         s: List<GeoStructureItem>,
         b: List<BoreholeData>,
+        o: List<OreBlock3D>,
         showL: Boolean,
         showF: Boolean,
-        showB: Boolean
+        showB: Boolean,
+        showOre: Boolean
     ) {
         layers = l
         structures = s
         boreholes = b
+        oreBlocks = o
         showLayers = showL
         showFaults = showF
         showBoreholes = showB
+        showOreBody = showOre
     }
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
@@ -222,6 +233,36 @@ private class Geo3DRenderer : GLSurfaceView.Renderer {
         if (showBoreholes && boreholes.isNotEmpty()) {
             drawRealBoreholes()
         }
+
+        if (showOreBody && oreBlocks.isNotEmpty()) {
+            drawOreBlocks3D()
+        }
+    }
+
+    private fun drawOreBlocks3D() {
+        applyModelRotation()
+        GLES20.glDepthMask(false)
+        oreBlocks.forEach { blk ->
+            val t = blk.normalizedGrade.coerceIn(0f, 1f)
+            // Amber-Yellow (cutoff) -> Deep Orange -> Crimson-Red (high grade)
+            val r = 1.0f - t * 0.06f
+            val g = (0.78f - t * 0.62f).coerceIn(0.12f, 0.85f)
+            val b = (0.18f - t * 0.10f).coerceIn(0.05f, 0.25f)
+            val a = 0.18f + t * 0.20f
+            drawBoxAt(
+                cx = blk.glX,
+                cy = blk.glY,
+                cz = blk.glZ,
+                hx = blk.halfSizeX,
+                hy = blk.halfSizeY,
+                hz = blk.halfSizeZ,
+                r = r,
+                g = g,
+                b = b,
+                a = a
+            )
+        }
+        GLES20.glDepthMask(true)
     }
 
     private fun drawRealBoreholes() {
@@ -386,18 +427,36 @@ private class Geo3DRenderer : GLSurfaceView.Renderer {
         drawTriangles(verts, r, g, b, a)
     }
 
-    private fun drawCubeAt(cx: Float, cy: Float, cz: Float, s: Float, r: Float, g: Float, b: Float, a: Float) {
+    private fun drawBoxAt(
+        cx: Float, cy: Float, cz: Float,
+        hx: Float, hy: Float, hz: Float,
+        r: Float, g: Float, b: Float, a: Float
+    ) {
         val verts = floatArrayOf(
-            cx - s, cy + s, cz - s, cx + s, cy + s, cz - s, cx + s, cy + s, cz + s,
-            cx - s, cy + s, cz - s, cx + s, cy + s, cz + s, cx - s, cy + s, cz + s,
-            cx - s, cy - s, cz - s, cx + s, cy - s, cz + s, cx + s, cy - s, cz - s,
-            cx - s, cy - s, cz - s, cx - s, cy - s, cz + s, cx + s, cy - s, cz + s,
-            cx - s, cy - s, cz + s, cx + s, cy - s, cz + s, cx + s, cy + s, cz + s,
-            cx - s, cy - s, cz + s, cx + s, cy + s, cz + s, cx - s, cy + s, cz + s,
-            cx - s, cy - s, cz - s, cx + s, cy + s, cz - s, cx + s, cy - s, cz - s,
-            cx - s, cy - s, cz - s, cx - s, cy + s, cz - s, cx + s, cy + s, cz - s
+            // Top
+            cx - hx, cy + hy, cz - hz, cx + hx, cy + hy, cz - hz, cx + hx, cy + hy, cz + hz,
+            cx - hx, cy + hy, cz - hz, cx + hx, cy + hy, cz + hz, cx - hx, cy + hy, cz + hz,
+            // Bottom
+            cx - hx, cy - hy, cz - hz, cx + hx, cy - hy, cz + hz, cx + hx, cy - hy, cz - hz,
+            cx - hx, cy - hy, cz - hz, cx - hx, cy - hy, cz + hz, cx + hx, cy - hy, cz + hz,
+            // Front
+            cx - hx, cy - hy, cz + hz, cx + hx, cy - hy, cz + hz, cx + hx, cy + hy, cz + hz,
+            cx - hx, cy - hy, cz + hz, cx + hx, cy + hy, cz + hz, cx - hx, cy + hy, cz + hz,
+            // Back
+            cx - hx, cy - hy, cz - hz, cx + hx, cy + hy, cz - hz, cx + hx, cy - hy, cz - hz,
+            cx - hx, cy - hy, cz - hz, cx - hx, cy + hy, cz - hz, cx + hx, cy + hy, cz - hz,
+            // Left
+            cx - hx, cy - hy, cz - hz, cx - hx, cy - hy, cz + hz, cx - hx, cy + hy, cz + hz,
+            cx - hx, cy - hy, cz - hz, cx - hx, cy + hy, cz + hz, cx - hx, cy + hy, cz - hz,
+            // Right
+            cx + hx, cy - hy, cz - hz, cx + hx, cy + hy, cz + hz, cx + hx, cy - hy, cz + hz,
+            cx + hx, cy - hy, cz - hz, cx + hx, cy + hy, cz - hz, cx + hx, cy + hy, cz + hz
         )
         drawTriangles(verts, r, g, b, a)
+    }
+
+    private fun drawCubeAt(cx: Float, cy: Float, cz: Float, s: Float, r: Float, g: Float, b: Float, a: Float) {
+        drawBoxAt(cx, cy, cz, s, s, s, r, g, b, a)
     }
 
     private fun drawCompassAxes() {

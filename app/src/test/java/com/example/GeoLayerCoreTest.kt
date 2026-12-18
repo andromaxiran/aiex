@@ -236,4 +236,76 @@ class GeoLayerCoreTest {
         assertEquals(2150.0, saved.altitudeM!!, 0.1)
         assertEquals(4.5f, saved.gpsAccuracyM!!, 0.1f)
     }
+
+    @Test
+    fun `multi borehole ore reserve estimator calculates tonnage grade and 3d blocks`() {
+        val bh1 = BoreholeData(
+            projectId = 1L,
+            boreholeCode = "BH-01",
+            eastingX = 412500.0,
+            northingY = 3314200.0,
+            elevationZ = 2140.0,
+            totalDepthM = 120f,
+            inclinationDeg = 90f,
+            azimuthDeg = 0f,
+            samples = listOf(
+                AssaySample(sampleCode = "S1", fromDepthM = 40f, toDepthM = 70f, elementName = "Cu (%)", gradeValue = 1.2f),
+                AssaySample(sampleCode = "S2", fromDepthM = 70f, toDepthM = 100f, elementName = "Cu (%)", gradeValue = 0.9f)
+            )
+        )
+        val bh2 = BoreholeData(
+            projectId = 1L,
+            boreholeCode = "BH-02",
+            eastingX = 412600.0,
+            northingY = 3314200.0,
+            elevationZ = 2145.0,
+            totalDepthM = 120f,
+            inclinationDeg = 90f,
+            azimuthDeg = 0f,
+            samples = listOf(
+                AssaySample(sampleCode = "S3", fromDepthM = 45f, toDepthM = 85f, elementName = "Cu (%)", gradeValue = 1.5f)
+            )
+        )
+        val bh3 = BoreholeData(
+            projectId = 1L,
+            boreholeCode = "BH-03",
+            eastingX = 412550.0,
+            northingY = 3314280.0,
+            elevationZ = 2142.0,
+            totalDepthM = 120f,
+            inclinationDeg = 90f,
+            azimuthDeg = 0f,
+            samples = listOf(
+                AssaySample(sampleCode = "S4", fromDepthM = 50f, toDepthM = 90f, elementName = "Cu (%)", gradeValue = 1.1f)
+            )
+        )
+
+        val estIdw = com.example.domain.calc.OreReserveEstimator.estimate(
+            boreholes = listOf(bh1, bh2, bh3),
+            elementName = "Cu (%)",
+            cutoffGrade = 0.3,
+            specificGravity = 2.7,
+            bufferMarginM = 25.0,
+            method = com.example.domain.calc.ReserveEstimationMethod.BLOCK_MODEL_IDW
+        )
+        assertNotNull(estIdw)
+        assertEquals(3, estIdw!!.boreholeCount)
+        assertEquals(3, estIdw.mineralizedBoreholeCount)
+        assertTrue(estIdw.oreTonnageTonnes > 100_000.0)
+        assertTrue(estIdw.meanGrade in 0.8..1.6)
+        assertTrue(estIdw.containedMetalAmount > 1_000.0)
+        assertTrue(estIdw.oreBlocks3D.isNotEmpty())
+
+        val estPoly = com.example.domain.calc.OreReserveEstimator.estimate(
+            boreholes = listOf(bh1, bh2, bh3),
+            elementName = "Cu (%)",
+            cutoffGrade = 0.3,
+            specificGravity = 2.7,
+            bufferMarginM = 25.0,
+            method = com.example.domain.calc.ReserveEstimationMethod.POLYGONAL_HULL
+        )
+        assertNotNull(estPoly)
+        assertTrue(estPoly!!.influenceAreaSqM > 4000.0)
+        assertEquals(estPoly.oreVolumeCubicM * 2.7, estPoly.oreTonnageTonnes, 1.0)
+    }
 }
