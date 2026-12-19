@@ -40,7 +40,13 @@ jobs:
           echo "$KEYSTORE_BASE64" | base64 --decode > my-upload-key.jks
           chmod 600 my-upload-key.jks
           test -s my-upload-key.jks
-          keytool -list -keystore my-upload-key.jks -storepass "$STORE_PASSWORD" -alias upload
+          mapfile -t KEY_ALIASES < <(keytool -list -v -keystore my-upload-key.jks -storepass "$STORE_PASSWORD" | awk -F': ' '/^Alias name:/{print $2}')
+          if [ "${#KEY_ALIASES[@]}" -ne 1 ]; then
+            echo "Expected exactly one key alias in keystore; found ${#KEY_ALIASES[@]}."
+            exit 1
+          fi
+          echo "KEY_ALIAS=${KEY_ALIASES[0]}" >> "$GITHUB_ENV"
+          echo "Release signing alias detected."
 
       - name: Build signed release APK
         if: env.HAS_RELEASE_SIGNING == 'true'
